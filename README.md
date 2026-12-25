@@ -17,6 +17,7 @@ React + TypeScript + Vite で構築した、ブラウザ上で遊べる五目並
 
 ```
 gomoku/
+├── arena/               # AI の対局基盤（版どうしの自動対局による採否判定）
 ├── src/
 │   ├── components/      # UIコンポーネント
 │   │   └── settings/    # ゲーム設定パネル・セレクタ群
@@ -65,6 +66,14 @@ npm run build
 ```
 dist/
 ```
+
+## AI の強さの検証
+
+```
+npm run arena
+```
+
+作業ツリーの AI を `main` の AI と自動対局させ、強くなったかを統計的に判定します。条件や手順は [arena/README.md](arena/README.md) を参照してください。
 
 ## 主な機能
 

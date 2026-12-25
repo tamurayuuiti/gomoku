@@ -8,7 +8,9 @@
     "build": "npm run build:guide && tsc -b && tsc -p tsconfig.guide.json --noEmit && vite build",
     "build:guide": "vite build --ssr guide-src/main.tsx --outDir .guide-build --emptyOutDir && node .guide-build/main.js",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "arena": "node arena/cli.ts",
+    "test:arena": "node --test \"arena/*.test.ts\""
   },
   "dependencies": {
     "@microsoft/clarity": "^1.0.2",
