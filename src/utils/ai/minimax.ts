@@ -22,7 +22,7 @@ import type {
   CandidateSetState,
   SearchStats,
 } from '@/types/ai';
-import { checkWin } from '@/utils/gameLogic';
+import { BOARD_SIZE, checkWin } from '@/utils/gameLogic';
 import {
   AI_CONFIG,
   AI_SCORES,
@@ -34,7 +34,7 @@ import {
 } from './constants';
 import { TIMING_DIAGNOSTICS_CONFIG } from './diagnosticsFlags';
 import { opponentOf, checkWinWithLineCache } from './evaluator';
-import { evaluateBoard, evaluateBoardWithCache } from './boardEvaluator';
+import { evaluateBoard } from './boardEvaluator';
 import {
   CRITICAL_SCORE_THRESHOLD,
   createKillerTable,
@@ -73,6 +73,16 @@ import {
 // ============================================================
 
 /**
+ * 探索木の内部で使う、禁じ手なしのマスク。
+ *
+ * root の禁じ手は着手が進むと変わり、相手にとっては禁じ手でもないため、
+ * 内部ノードには引き継がず、黒の手番ごとに DynamicForbiddenController で判定する。
+ */
+const NO_FORBIDDEN_MOVES: boolean[][] = Array.from({ length: BOARD_SIZE }, () =>
+  new Array<boolean>(BOARD_SIZE).fill(false)
+);
+
+/**
  * 探索木全体で共有する状態。
  * board / cache / table / 統計 / 時間制約を一元管理する。
  */
@@ -102,7 +112,6 @@ interface SearchContext {
 const createSearchContext = (
   board: BoardState,
   aiPlayer: Player,
-  forbiddenMoves: boolean[][],
   deadline: number = Infinity,
   tt: TranspositionTable,
   stats: SearchStats,
@@ -114,7 +123,7 @@ const createSearchContext = (
     ? createLineCache(board)
     : null;
   const candidateSet = AI_FEATURES.ENABLE_INCREMENTAL_CANDIDATES
-    ? createCandidateSet(board, forbiddenMoves)
+    ? createCandidateSet(board, NO_FORBIDDEN_MOVES)
     : null;
 
   /**
@@ -128,7 +137,6 @@ const createSearchContext = (
       : SEARCH_TUNING_FEATURES.ENABLE_STATIC_EVAL_CACHE
         ? createStaticEvalCache({
             aiPlayer,
-            forbiddenMoves,
             candidateSetEnabled: candidateSet !== null,
           })
         : null;
@@ -136,7 +144,7 @@ const createSearchContext = (
   const ctx: SearchContext = {
     board,
     aiPlayer,
-    forbiddenMoves,
+    forbiddenMoves: NO_FORBIDDEN_MOVES,
     killerTable: createKillerTable(),
     historyTable: createHistoryTable(),
     countermoveTable: createCountermoveTable(),
@@ -277,20 +285,19 @@ const evaluateLeaf = (
   const shouldTimeLeaf = TIMING_DIAGNOSTICS_CONFIG.ENABLE_LEAF_TIMING;
   const start = shouldTimeLeaf ? performance.now() : 0;
 
-  let score: number;
   if (ctx.lineCache) {
     ctx.stats.cache.lineCacheEvalCalls++;
-    score = evaluateBoardWithCache(
-      board,
-      ctx.lineCache,
-      ctx.aiPlayer,
-      ctx.forbiddenMoves,
-      ctx.candidateSet
-    );
   } else {
     ctx.stats.cache.lineCacheFallbackCalls++;
-    score = evaluateBoard(board, ctx.aiPlayer, ctx.forbiddenMoves);
   }
+  const score = evaluateBoard(
+    board,
+    ctx.lineCache ?? createLineCache(board),
+    ctx.aiPlayer,
+    currentPlayer,
+    ctx.dynamicForbidden?.ruleEnabled ?? false,
+    ctx.candidateSet
+  );
 
   if (shouldTimeLeaf) {
     ctx.stats.diagnostics.leafEvalTimeMs += performance.now() - start;
@@ -887,7 +894,6 @@ export const findBestMove = (
   const ctx = createSearchContext(
     board,
     aiPlayer,
-    forbiddenMoves,
     deadline,
     tt,
     searchStats,

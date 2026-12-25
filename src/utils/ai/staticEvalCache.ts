@@ -7,13 +7,13 @@
 //   - TT とは異なり、alpha/beta flag や depth は保持しない。
 //
 // 注意:
-//   - key = Zobrist hash ^ playerSalt ^ forbiddenSalt ^ candidateSetSalt ^ staticEvalVersion
-//   - forbiddenMoves は思考中に固定のため、思考単位キャッシュであれば十分。
+//   - key = Zobrist hash ^ playerSalt ^ candidateSetSalt ^ staticEvalVersion
+//   - 評価は手番に依存するが、手番は盤上の石で決まるため鍵に含めない。
+//   - 禁じ手ルールの有無は思考中に固定のため、思考単位キャッシュであれば十分。
 //   - 内部構造は固定サイズ Typed Array による直接マッピング方式ハッシュテーブル。
 //     異なるキーの衝突時は無条件で上書きする（depth による優先度がないため）。
 
 import type { Player } from '@/types/game';
-import { BOARD_SIZE } from '@/utils/gameLogic';
 import { SEARCH_TUNING_CONFIG, SEC_TABLE_SIZE } from './constants';
 
 // ============================================================
@@ -38,7 +38,6 @@ export interface StaticEvalCache {
 
 export interface StaticEvalCacheSaltSource {
   aiPlayer: Player;
-  forbiddenMoves: boolean[][];
   candidateSetEnabled: boolean;
 }
 
@@ -64,24 +63,6 @@ const toHigh = (hash: bigint): number =>
 /** bigint の下位 32bit を数値として取り出す */
 const toLow = (hash: bigint): number =>
   Number(hash & 0xFFFFFFFFn);
-
-/**
- * forbiddenMoves 状態を簡易的に salt 化する。
- *
- * 思考単位キャッシュのため、厳密な動的禁手整合は不要だが、
- * 禁手あり / なし・禁手マス配置の違いを key に反映できるようにする。
- */
-const computeForbiddenSalt = (forbiddenMoves: boolean[][]): bigint => {
-  let h = 0xcbf29ce484222325n;
-  for (let r = 0; r < BOARD_SIZE; r++) {
-    for (let c = 0; c < BOARD_SIZE; c++) {
-      if (!forbiddenMoves[r][c]) continue;
-      h ^= BigInt(r * BOARD_SIZE + c + 1);
-      h = (h * 0x100000001b3n) & MASK64;
-    }
-  }
-  return h;
-};
 
 // ============================================================
 // Static Eval Cache 生成
@@ -119,13 +100,11 @@ export const createStaticEvalCache = (
   // --- キー salt の計算 ---
   const playerSalt =
     source.aiPlayer === 'Black' ? PLAYER_SALT_BLACK : PLAYER_SALT_WHITE;
-  const forbiddenSalt = computeForbiddenSalt(source.forbiddenMoves);
   const candidateSetSalt = source.candidateSetEnabled
     ? CANDIDATE_SET_SALT
     : 0n;
   const keySalt =
     (playerSalt ^
-      forbiddenSalt ^
       candidateSetSalt ^
       SEARCH_TUNING_CONFIG.STATIC_EVAL_VERSION) &
     MASK64;
