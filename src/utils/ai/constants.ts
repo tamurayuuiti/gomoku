@@ -39,6 +39,13 @@ export const AI_SCORES = {
   SINGLE: 1,
 } as const;
 
+/**
+ * 勝敗が証明された局面のスコアの下限（絶対値）。
+ * 勝ちのスコアは AI_SCORES.WIN から五ができるまでの手数を引いた値で、
+ * 手数は盤のマス数を超えないため、必ずこの値以上になる。盤面の評価値は必ずこの値を下回る。
+ */
+export const PROVEN_SCORE = AI_SCORES.WIN - 1000;
+
 // ============================================================
 // 探索基本設定
 // ============================================================
@@ -91,7 +98,7 @@ export const AI_LEVEL_TABLE: Record<AiLevel, AiLevelParams> = {
   1: { label: '初級', depth: 3,  timeLimitMs: 250,  minThinkDisplayMs: 300 },
   2: { label: '中級', depth: 6,  timeLimitMs: 600,  minThinkDisplayMs: 450 },
   3: { label: '上級', depth: 9,  timeLimitMs: 1000, minThinkDisplayMs: 550 },
-  4: { label: '最強', depth: 12, timeLimitMs: 1500, minThinkDisplayMs: 650 },
+  4: { label: '最強', depth: 30, timeLimitMs: 1000, minThinkDisplayMs: 650 },
 };
 
 /** 既定の AI レベル（初回ロード時のデフォルト） */
@@ -219,7 +226,7 @@ export const CANDIDATE_CONFIG = {
 export const ROOT_FORCED_EXTRA_CAPACITY = 2;
 
 // ============================================================
-// LMR / PVS 設定
+// LMR 設定
 // ============================================================
 
 export const LMR_CONFIG = {
@@ -229,35 +236,17 @@ export const LMR_CONFIG = {
   DEEP_REDUCTION_MOVE_INDEX: 6,
 } as const;
 
-export const PVS_CONFIG = {
-  /**
-   * ルートノードでの PVS を許可するか。
-   * 既定では最善手安定性を重視して OFF（v2.0.0 固定）。
-   */
-  ENABLE_ROOT_PVS: false,
-} as const;
-
 // ============================================================
 // 探索チューニング Flags
 // ============================================================
 
 /**
- * 探索効率・時間制御・Aspiration / PVS 調整などのチューニング群。
+ * Aspiration Window のチューニング群。
  *
  * 分類:
- * - Production: time prediction（v2.0.0 固定）
  * - Inactive: Aspiration 関連（master flag AI_FEATURES.ENABLE_ASPIRATION_WINDOW = false に依存）
- * - Experimental: conditional root PVS（OFF / v2.0.0 固定）
  */
 export const SEARCH_TUNING_FEATURES = {
-  /** 時間予測による反復深化の打ち切り */
-  ENABLE_TIME_PREDICTION: true,
-  /**
-   * 反復深化の時間予測を depth 間比率ベースに適応化。
-   * OFF の場合は現行の固定倍率方式（TIME_PREDICTION_SAFETY）にフォールバックする。
-   */
-  ENABLE_ADAPTIVE_TIME_PREDICTION: true,
-
   // --- Inactive: Aspiration related ---
   // master flag AI_FEATURES.ENABLE_ASPIRATION_WINDOW = false のため、以下は現在 inactive。
   // v2.0.0 では固定扱い。
@@ -267,13 +256,6 @@ export const SEARCH_TUNING_FEATURES = {
   ENABLE_ASPIRATION_ADAPTIVE_EXPANSION: true,
   /** Aspiration Window を静かな局面でのみ使う（inactive / master flag 依存） */
   ENABLE_ASPIRATION_QUIET_ONLY: true,
-
-  // --- Experimental: root PVS ---
-  /**
-   * 条件付き root PVS。
-   * 現在 OFF の実験機能（experimental / OFF / v2.0.0 固定）。
-   */
-  ENABLE_CONDITIONAL_ROOT_PVS: false,
 } as const;
 
 /**
@@ -287,36 +269,11 @@ export const SEARCH_TUNING_CONFIG: {
   ASPIRATION_ADAPTIVE_MAX_WINDOW: number;
   /** inactive when ENABLE_ASPIRATION_WINDOW = false */
   ASPIRATION_QUIET_THRESHOLD: number;
-  TIME_PREDICTION_SAFETY: number;
-  TIME_PREDICTION_MIN_DEPTH: number;
-  /** adaptive 予測で中央値比率を計算するために必要な最小サンプル数 */
-  TIME_PREDICTION_RATIO_MIN_SAMPLES: number;
-  /** adaptive 予測の比率上限（異常値による過剰スキップを防止） */
-  TIME_PREDICTION_RATIO_CAP: number;
-  /** adaptive 予測の比率下限 */
-  TIME_PREDICTION_RATIO_FLOOR: number;
-  /** adaptive 予測の推定時間に加算する固定安全マージン [ms] */
-  TIME_PREDICTION_FIXED_MARGIN_MS: number;
-  /** adaptive 予測で採用する比率のパーセンタイル（0.0〜1.0） */
-  TIME_PREDICTION_PERCENTILE: number;
-  /** used only when ENABLE_CONDITIONAL_ROOT_PVS = true */
-  ROOT_PVS_MIN_DEPTH: number;
 } = {
   // Aspiration 関連は master flag OFF のため inactive。
   ASPIRATION_WINDOW_OVERRIDE: 200,
   ASPIRATION_ADAPTIVE_MAX_WINDOW: 800,
   ASPIRATION_QUIET_THRESHOLD: AI_SCORES.CLOSED_FOUR,
-
-  TIME_PREDICTION_SAFETY: 1.3,
-  TIME_PREDICTION_MIN_DEPTH: 3,
-  TIME_PREDICTION_RATIO_MIN_SAMPLES: 2,
-  TIME_PREDICTION_RATIO_CAP: 3.0,
-  TIME_PREDICTION_RATIO_FLOOR: 1.0,
-  TIME_PREDICTION_FIXED_MARGIN_MS: 50,
-  TIME_PREDICTION_PERCENTILE: 0.75,
-
-  // Conditional root PVS が有効な場合のみ使用（experimental / 既定 OFF）。
-  ROOT_PVS_MIN_DEPTH: 3,
 };
 
 /**
@@ -330,12 +287,12 @@ export const LEAF_CACHE_SIZE = 65_536;
 // ============================================================
 
 /**
- * Root VCF 専用。
+ * VCF（連続四による勝ちの証明）用。
  * Production flag は v2.0.0 固定。
  * 詳細ログの Flag は diagnosticsFlags.ts にある。
  */
 export const VCF_FEATURES = {
-  /** Root VCF を有効化 */
+  /** VCF を有効化。Root VCF と探索途中の VCF の両方に効く */
   ENABLE_ROOT_VCF: true,
 } as const;
 
@@ -349,9 +306,13 @@ export const VCF_CONFIG = {
   /** timeLimitMs 未指定時の Root VCF 時間予算 [ms] */
   ROOT_VCF_FIXED_TIME_BUDGET_MS: 30,
   /** Root VCF のノード上限 */
-  ROOT_VCF_NODE_LIMIT: 2000,
+  ROOT_VCF_NODE_LIMIT: 100_000,
+  /** 探索途中の 1 局面で行う VCF のノード上限 */
+  INNER_VCF_NODE_LIMIT: 100,
+  /** 残り深さがこの値以上の局面で VCF を行う */
+  INNER_VCF_MIN_DEPTH: 2,
   /** Root VCF の最大 ply */
-  ROOT_VCF_MAX_PLY: 20,
+  ROOT_VCF_MAX_PLY: 40,
   /** timeLimitMs がこの値未満なら Root VCF を skip */
   ROOT_VCF_MIN_TIME_LIMIT_MS: 300,
   /** maxDepth がこの値未満なら Root VCF を skip */

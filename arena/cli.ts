@@ -73,6 +73,7 @@ const HELP = `使い方: npm run arena -- [オプション]
   --bounds <a,b>     判定する Elo 差を直接指定する（例: --bounds=0,20）
   --time <ms>        1 手の制限時間（既定: ${DEFAULT_LIMIT.timeLimitMs}）
   --level <1-4>      アプリの AI レベルと同じ条件で対局する（--time と併用不可）
+  --base-depth <数>  比較対象の深さの上限（既定: 改良版と同じ）
   --pairs <数>       最大ペア数。1 ペア = 先後入れ替えの 2 局（既定: 300）
   --seed <数>        開局のシード（既定: 1）
   --jobs <数>        並列数（既定: 論理 CPU 数の半分から 1 を引いた数）
@@ -87,6 +88,7 @@ interface Settings {
   test: string;
   bounds: SprtBounds | null;
   limit: ThinkLimit;
+  baseDepth: number | null;
   maxPairs: number;
   seed: number;
   jobs: number;
@@ -118,6 +120,7 @@ const parseSettings = (): Settings | null => {
       bounds: { type: 'string' },
       time: { type: 'string' },
       level: { type: 'string' },
+      'base-depth': { type: 'string' },
       pairs: { type: 'string', default: '300' },
       seed: { type: 'string', default: '1' },
       jobs: { type: 'string' },
@@ -156,6 +159,10 @@ const parseSettings = (): Settings | null => {
     test: values.test,
     bounds: values.bounds !== undefined ? parseBounds(values.bounds) : TESTS[values.test],
     limit,
+    baseDepth:
+      values['base-depth'] !== undefined
+        ? parseInteger('base-depth', values['base-depth'], 1)
+        : null,
     maxPairs: parseInteger('pairs', values.pairs, 1),
     seed: parseInteger('seed', values.seed, 0),
     jobs: values.jobs !== undefined ? parseInteger('jobs', values.jobs, 1) : defaultJobs,
@@ -352,14 +359,14 @@ const saveResult = (
   mkdirSync(directory, { recursive: true });
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
   const file = path.join(directory, `${timestamp}_${candidate.hash}_vs_${base.hash}.json`);
-  const { test, bounds, limit, seed, jobs, useForbiddenRule } = settings;
+  const { test, bounds, limit, baseDepth, seed, jobs, useForbiddenRule } = settings;
   const estimated = estimate(pairs.map(pairScore));
   writeFileSync(
     file,
     JSON.stringify({
       candidate: { label: candidate.label, hash: candidate.hash },
       base: { label: base.label, hash: base.hash },
-      settings: { test, bounds, limit, seed, jobs, useForbiddenRule },
+      settings: { test, bounds, limit, baseDepth, seed, jobs, useForbiddenRule },
       verdict,
       estimate: estimated,
       pairs,
@@ -378,17 +385,17 @@ const compare = async (
   candidate: Engine,
   baseSpec: string
 ): Promise<number> => {
-  const { bounds, limit, maxPairs, seed, jobs, useForbiddenRule } = settings;
+  const { bounds, limit, baseDepth, maxPairs, seed, jobs, useForbiddenRule } = settings;
   const base = await prepareEngine(baseSpec);
 
   console.log(`\n${candidate.label}（改良版） 対 ${base.label}（比較対象）`);
-  console.log(`条件: ${limit.timeLimitMs}ms・深さ ${limit.depth} / 禁じ手${useForbiddenRule ? 'あり' : 'なし'} / 最大 ${maxPairs} ペア / ${jobs} 並列 / シード ${seed}`);
+  console.log(`条件: ${limit.timeLimitMs}ms・深さ ${limit.depth}${baseDepth === null ? '' : `（比較対象は ${baseDepth}）`} / 禁じ手${useForbiddenRule ? 'あり' : 'なし'} / 最大 ${maxPairs} ペア / ${jobs} 並列 / シード ${seed}`);
   if (candidate.hash === base.hash) {
     console.warn('警告: 両方のソースが同一です。変更が反映されているか確認してください。');
   }
 
   const { pairs, verdict } = await runMatch(
-    { candidateUrl: candidate.url, baseUrl: base.url, limit, useForbiddenRule },
+    { candidateUrl: candidate.url, baseUrl: base.url, limit, baseDepth, useForbiddenRule },
     generateOpenings(seed, maxPairs),
     bounds,
     jobs,

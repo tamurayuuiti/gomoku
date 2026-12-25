@@ -305,10 +305,14 @@ const qsearchAfterFour = (
 /**
  * 葉ノードで勝敗を証明できたら、side から見たスコアを返す。
  * 証明できなければ null を返す。
+ *
+ * ply は root から葉までの手数。静止探索の中での手数は区別せず、
+ * 最も長い手順とみなして、通常の探索で見つけた勝ちより控えめな値にする。
  */
 export const runQuiescenceAtLeaf = (
   board: SearchBoard,
   side: Side,
+  ply: number,
   controller: QSearchController
 ): number | null => {
   const qs = controller.stats;
@@ -318,13 +322,14 @@ export const runQuiescenceAtLeaf = (
   }
 
   qs.calls++;
+  const provenScore = AI_SCORES.WIN - (ply + controller.maxPly + 1);
   switch (qsearch(board, controller, side, 0, controller.nodes)) {
     case 'WIN':
       qs.win++;
-      return AI_SCORES.WIN;
+      return provenScore;
     case 'LOSS':
       qs.loss++;
-      return -AI_SCORES.WIN;
+      return -provenScore;
     case 'ABORTED':
       qs.abort++;
       return null;

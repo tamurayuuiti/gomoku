@@ -26,6 +26,7 @@ import {
   TT_CONFIG,
   AI_FEATURES,
   SEARCH_TUNING_FEATURES,
+  PROVEN_SCORE,
   SEARCH_TUNING_CONFIG,
 } from './constants';
 import { LeafCache } from './leafCache';
@@ -45,7 +46,7 @@ import {
   recordMoveToSession,
   finalizeGameSession,
 } from './searchStats';
-import { runRootVcf } from './vcfSolver';
+import { isInnerVcfEnabled, runRootVcf } from './vcfSolver';
 import { createQSearchController } from './quiescence';
 
 // ============================================================
@@ -327,6 +328,9 @@ const startSearch = (
       forbiddenRuleEnabled,
       tt: new TranspositionTable(),
       leafCache: new LeafCache(),
+      vcfFailed: isInnerVcfEnabled({ maxDepth, timeLimitMs, options })
+        ? new Set()
+        : null,
       qsearch: createQSearchController(
         { forbiddenRuleEnabled, timeLimitMs, deadline, maxDepth, stonesBefore, options },
         stats
@@ -585,7 +589,14 @@ const runFixedDepthSearch = (
   }
 
   const { session } = search;
-  const result = findBestMove(session, maxDepth, Infinity, -Infinity, Infinity);
+  const result = findBestMove(
+    session,
+    maxDepth,
+    Infinity,
+    -Infinity,
+    Infinity,
+    NO_SQUARE
+  );
 
   const resolvedFinal = resolveRootForbiddenFallback(
     board,
@@ -668,13 +679,9 @@ const runIterativeDeepeningSearch = (
 
   const { session } = search;
 
-  let best: Position | null = null;
+  let bestSquare = NO_SQUARE;
   let completedDepth = 0;
   let prevScore: number | null = null;
-
-  // Adaptive Time Prediction 用の状態
-  const depthElapsedTimes: number[] = [];
-  const ratioBuffer = new Float64Array(16);
 
   // Aspiration 調整用状態
   const baseAspirationWindow = SEARCH_TUNING_FEATURES.ENABLE_ASPIRATION_WINDOW_TUNING
@@ -736,7 +743,14 @@ const runIterativeDeepeningSearch = (
     }
 
     // 探索実行
-    let result = findBestMove(session, d, effectiveDeadline, alpha, beta);
+    let result = findBestMove(
+      session,
+      d,
+      effectiveDeadline,
+      alpha,
+      beta,
+      bestSquare
+    );
 
     // ------------------------------------------------------------
     // Aspiration Window fail-high / fail-low 再探索
@@ -760,7 +774,8 @@ const runIterativeDeepeningSearch = (
           d,
           effectiveDeadline,
           -Infinity,
-          Infinity
+          Infinity,
+          bestSquare
         );
       } else if (result.score <= alpha) {
         stats.aspiration.failLow++;
@@ -779,28 +794,27 @@ const runIterativeDeepeningSearch = (
           d,
           effectiveDeadline,
           -Infinity,
-          Infinity
+          Infinity,
+          bestSquare
         );
       }
     }
 
-    // null = この深さは時間切れで未完了。直前の完全な結果を採用して打ち切る。
+    // 1 手も読み終えていなければ、直前の深さの結果を採用して打ち切る。
     if (result.square === NO_SQUARE) break;
 
-    best = toPosition(result.square);
+    bestSquare = result.square;
     prevScore = result.score;
+    if (!result.completed) break;
     completedDepth = d;
+
+    // 勝敗が証明されたら、さらに深く読んでも結論は変わらない。
+    if (Math.abs(result.score) >= PROVEN_SCORE) break;
+    // 打てる手が一つなら、読む深さによって着手は変わらない。
+    if (result.candidateCount === 1) break;
 
     const iterElapsed = performance.now() - iterStart;
     stats.time.lastIterationMs = iterElapsed;
-
-    // Adaptive Time Prediction 用の時間記録
-    if (
-      SEARCH_TUNING_FEATURES.ENABLE_TIME_PREDICTION &&
-      SEARCH_TUNING_FEATURES.ENABLE_ADAPTIVE_TIME_PREDICTION
-    ) {
-      depthElapsedTimes.push(iterElapsed);
-    }
 
     /**
      * adaptive aspiration の簡易収縮。
@@ -821,79 +835,6 @@ const runIterativeDeepeningSearch = (
     // 次の深さに進む余地がなければここで打ち切る。
     if (performance.now() >= deadline) break;
 
-    // 時間予測（保守的）
-    if (
-      SEARCH_TUNING_FEATURES.ENABLE_TIME_PREDICTION &&
-      d >= SEARCH_TUNING_CONFIG.TIME_PREDICTION_MIN_DEPTH
-    ) {
-      const remaining = deadline - performance.now();
-      let estimate: number;
-
-      if (
-        SEARCH_TUNING_FEATURES.ENABLE_ADAPTIVE_TIME_PREDICTION &&
-        depthElapsedTimes.length >= SEARCH_TUNING_CONFIG.TIME_PREDICTION_RATIO_MIN_SAMPLES + 1
-      ) {
-        // 比率ベース推定
-        let ratioCount = 0;
-        for (let i = 1; i < depthElapsedTimes.length; i++) {
-          let ratio = depthElapsedTimes[i] / depthElapsedTimes[i - 1];
-          if (ratio < SEARCH_TUNING_CONFIG.TIME_PREDICTION_RATIO_FLOOR) {
-            ratio = SEARCH_TUNING_CONFIG.TIME_PREDICTION_RATIO_FLOOR;
-          } else if (ratio > SEARCH_TUNING_CONFIG.TIME_PREDICTION_RATIO_CAP) {
-            ratio = SEARCH_TUNING_CONFIG.TIME_PREDICTION_RATIO_CAP;
-          }
-          ratioBuffer[ratioCount++] = ratio;
-        }
-
-        // --- 直近比率の保存（ソート前に取得。トレンド追従用） ---
-        const lastRatio = ratioBuffer[ratioCount - 1];
-        const secondLastRatio = ratioCount >= 2
-          ? ratioBuffer[ratioCount - 2]
-          : lastRatio;
-        const recentAvg = (lastRatio + secondLastRatio) / 2;
-
-        // --- 挿入ソート（要素数は最大 11 程度） ---
-        for (let i = 1; i < ratioCount; i++) {
-          const key = ratioBuffer[i];
-          let j = i - 1;
-          while (j >= 0 && ratioBuffer[j] > key) {
-            ratioBuffer[j + 1] = ratioBuffer[j];
-            j--;
-          }
-          ratioBuffer[j + 1] = key;
-        }
-
-        // --- パーセンタイルベースの代表値 ---
-        const percentile = SEARCH_TUNING_CONFIG.TIME_PREDICTION_PERCENTILE;
-        const idx = Math.min(
-          Math.floor(ratioCount * percentile),
-          ratioCount - 1
-        );
-        const percentileRatio = ratioBuffer[idx];
-
-        // --- 直近比率とパーセンタイルのうち保守的な方を採用 ---
-        const effectiveRatio = Math.max(percentileRatio, recentAvg);
-
-        estimate =
-          depthElapsedTimes[depthElapsedTimes.length - 1] * effectiveRatio +
-          SEARCH_TUNING_CONFIG.TIME_PREDICTION_FIXED_MARGIN_MS;
-
-        stats.time.adaptivePredictionUsed = true;
-        stats.time.adaptiveEstimateMs = estimate;
-        stats.time.adaptiveRatioSamples = ratioCount;
-        stats.time.adaptiveMedianRatio = effectiveRatio;
-      } else {
-        // 現行方式: 固定倍率
-        estimate = iterElapsed * SEARCH_TUNING_CONFIG.TIME_PREDICTION_SAFETY;
-      }
-
-      if (remaining < estimate) {
-        stats.time.predictedSkips++;
-        stats.time.remainingAtSkipMs = remaining;
-        break;
-      }
-    }
-
     prevAspirationFailed = depthAspirationFailed && useAspiration;
   }
 
@@ -903,7 +844,7 @@ const runIterativeDeepeningSearch = (
     currentTurn,
     forbiddenRuleEnabled,
     stats,
-    best,
+    bestSquare === NO_SQUARE ? null : toPosition(bestSquare),
     prevScore
   );
 

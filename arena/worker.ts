@@ -15,7 +15,7 @@ import type { CalculateNextMove, PairRequest, WorkerInit } from './types.ts';
 if (!parentPort) throw new Error('worker.ts は Worker として起動する必要があります');
 const port = parentPort;
 
-const { candidateUrl, baseUrl, limit, useForbiddenRule } =
+const { candidateUrl, baseUrl, limit, baseDepth, useForbiddenRule } =
   workerData as WorkerInit;
 
 // 1 手ごとの探索ログは対局数に比例して膨大になるため出力しない。
@@ -30,10 +30,17 @@ const loadEngine = async (url: string, tag: string): Promise<CalculateNextMove> 
   return module.calculateNextMove;
 };
 
+/** 深さの上限だけを差し替えたエンジンを返す。版ごとに上限が違う条件を再現する */
+const withDepth =
+  (engine: CalculateNextMove, depth: number): CalculateNextMove =>
+  (board, forbiddenMoves, currentTurn, options) =>
+    engine(board, forbiddenMoves, currentTurn, { ...options, depth });
+
+const base = await loadEngine(baseUrl, 'base');
 const config: GameConfig = {
   engines: {
     candidate: await loadEngine(candidateUrl, 'candidate'),
-    base: await loadEngine(baseUrl, 'base'),
+    base: baseDepth === null ? base : withDepth(base, baseDepth),
   },
   limit,
   useForbiddenRule,

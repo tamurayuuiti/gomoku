@@ -15,10 +15,8 @@ import { BOARD_SIZE } from '@/utils/gameLogic';
 import {
   AI_SCORES,
   LMR_CONFIG,
-  PVS_CONFIG,
   ROOT_FORCED_EXTRA_CAPACITY,
-  SEARCH_TUNING_CONFIG,
-  SEARCH_TUNING_FEATURES,
+  VCF_CONFIG,
 } from './constants';
 import { evaluateBoard } from './boardEvaluator';
 import {
@@ -42,6 +40,7 @@ import {
   type TranspositionTable,
   type TTFlag,
 } from './transpositionTable';
+import { findVcfWinPly } from './vcfSolver';
 
 // ============================================================
 // 探索の状態
@@ -62,6 +61,8 @@ export interface SearchSession {
   readonly tt: TranspositionTable;
   readonly leafCache: LeafCache;
   readonly qsearch: QSearchController | null;
+  /** 連続四では勝てないと分かった局面。探索途中の VCF を使わないなら null */
+  readonly vcfFailed: Set<number> | null;
   readonly stats: SearchStats;
 }
 
@@ -75,6 +76,7 @@ interface SearchContext {
   readonly tt: TranspositionTable;
   readonly leafCache: LeafCache | null;
   readonly qsearch: QSearchController | null;
+  readonly vcfFailed: Set<number> | null;
   readonly stats: SearchStats;
   readonly history: MoveHistory;
   /** 残り深さごとの候補手の書き込み先 */
@@ -104,10 +106,14 @@ const isTimeUp = (ctx: SearchContext): boolean => {
 // ============================================================
 
 /**
- * 葉ノードを side から見た値で評価する。
+ * 葉ノードを side から見た値で評価する。ply は root からの手数。
  * 静止探索で勝敗を証明できればその値を、できなければ盤面の評価値を使う。
  */
-const evaluateLeaf = (ctx: SearchContext, side: Side): number => {
+const evaluateLeaf = (
+  ctx: SearchContext,
+  side: Side,
+  ply: number
+): number => {
   const { board, leafCache, stats } = ctx;
   stats.nodes.leaf++;
 
@@ -118,7 +124,7 @@ const evaluateLeaf = (ctx: SearchContext, side: Side): number => {
 
   let score =
     ctx.qsearch !== null
-      ? runQuiescenceAtLeaf(board, side, ctx.qsearch)
+      ? runQuiescenceAtLeaf(board, side, ply, ctx.qsearch)
       : null;
   if (score === null) {
     stats.nodes.leafEvals++;
@@ -159,12 +165,14 @@ const getReduction = (
 // ============================================================
 
 /**
- * 次に打つ side から見た局面の値を返す。
+ * 次に打つ side から見た局面の値を返す。ply は root からの手数。
+ * 勝ちは手数が短いほど高く、負けは手数が長いほど高い値にする。
  * 時間切れ（ctx.aborted）になった場合の戻り値は使わない。
  */
 const negamax = (
   ctx: SearchContext,
   depth: number,
+  ply: number,
   side: Side,
   alpha: number,
   beta: number,
@@ -173,7 +181,7 @@ const negamax = (
   const { board, tt, stats } = ctx;
   stats.nodes.total++;
 
-  if (depth === 0) return evaluateLeaf(ctx, side);
+  if (depth === 0) return evaluateLeaf(ctx, side, ply);
 
   const { hashHigh, hashLow } = board;
   const slot = tt.find(hashHigh, hashLow);
@@ -184,6 +192,21 @@ const negamax = (
       return tt.scoreAt(slot);
     }
     ttSquare = tt.bestMoveAt(slot);
+  }
+
+  if (ctx.vcfFailed !== null && depth >= VCF_CONFIG.INNER_VCF_MIN_DEPTH) {
+    const winPly = findVcfWinPly(
+      board,
+      side,
+      ctx.forbiddenRuleEnabled,
+      ctx.vcfFailed
+    );
+    if (winPly > 0) {
+      const score = AI_SCORES.WIN - (ply + winPly);
+      stats.nodes.internal++;
+      tt.store(hashHigh, hashLow, depth, score, TT_LOWERBOUND, NO_SQUARE);
+      return score;
+    }
   }
 
   const moves = ctx.moveBuffers[depth];
@@ -201,7 +224,7 @@ const negamax = (
   stats.candidates.selectedTotal += moveCount;
 
   // 打てる手がない（盤面満杯など）場合は、葉として評価する。
-  if (moveCount === 0) return evaluateLeaf(ctx, side);
+  if (moveCount === 0) return evaluateLeaf(ctx, side, ply);
 
   stats.nodes.internal++;
 
@@ -209,7 +232,7 @@ const negamax = (
   if (board.isWinningMove(moveSquare(moves[0]), side)) {
     if (side === ctx.rootSide) stats.nodes.immediateWin++;
     else stats.nodes.immediateLoss++;
-    return AI_SCORES.WIN;
+    return AI_SCORES.WIN - (ply + 1);
   }
 
   const opponent = opponentSide(side);
@@ -236,6 +259,7 @@ const negamax = (
       score = -negamax(
         ctx,
         depth - 1 - reduction,
+        ply + 1,
         opponent,
         -(alpha + 1),
         -alpha,
@@ -245,13 +269,29 @@ const negamax = (
         // 予想より良い手だったため、本来の深さと窓で読み直す。
         stats.pvs.fullResearches++;
         if (reduction > 0) stats.lmr.researches++;
-        score = -negamax(ctx, depth - 1, opponent, -beta, -alpha, square);
+        score = -negamax(
+          ctx,
+          depth - 1,
+          ply + 1,
+          opponent,
+          -beta,
+          -alpha,
+          square
+        );
       } else if (reduction > 0) {
         // 浅い読みで退けた手があるため、結果の深さを控えめに記録する。
         storeDepth = Math.min(storeDepth, depth - reduction);
       }
     } else {
-      score = -negamax(ctx, depth - 1, opponent, -beta, -alpha, square);
+      score = -negamax(
+        ctx,
+        depth - 1,
+        ply + 1,
+        opponent,
+        -beta,
+        -alpha,
+        square
+      );
     }
 
     board.undo(square, side);
@@ -289,7 +329,7 @@ const generateRootMoves = (
   session: SearchSession,
   history: MoveHistory,
   depth: number,
-  ttSquare: number
+  previousBest: number
 ): number[] => {
   const { board, side, forbiddenRuleEnabled, rootForbidden, stats } = session;
   const buffer = new Int32Array(BOARD_SIZE * BOARD_SIZE);
@@ -300,7 +340,7 @@ const generateRootMoves = (
     forbiddenRuleEnabled,
     depth,
     session.lastSquare,
-    ttSquare,
+    previousBest,
     buffer,
     rootForbidden
   );
@@ -327,13 +367,22 @@ const generateRootMoves = (
 // ============================================================
 
 export interface FindBestMoveResult {
-  /** 最善手のマス。候補なし・時間切れの場合は NO_SQUARE */
+  /** 最善手のマス。候補がない、または 1 手も読み終えていない場合は NO_SQUARE */
   square: number;
-  /** AI から見たスコア。候補なし・時間切れの場合は -Infinity */
+  /** AI から見たスコア。square が NO_SQUARE の場合は -Infinity */
   score: number;
+  /** すべての候補を読み終えたか */
+  completed: boolean;
+  /** root の候補手の数 */
+  candidateCount: number;
 }
 
-const NO_RESULT: FindBestMoveResult = { square: NO_SQUARE, score: -Infinity };
+const NO_RESULT: FindBestMoveResult = {
+  square: NO_SQUARE,
+  score: -Infinity,
+  completed: false,
+  candidateCount: 0,
+};
 
 const formatSquare = (square: number): string => {
   const { row, col } = toPosition(square);
@@ -342,14 +391,17 @@ const formatSquare = (square: number): string => {
 
 /**
  * 指定した深さまで読み、最善手を返す。
- * deadline までに全候補を読み切れなければ、この深さの結果は返さない。
+ * deadline を過ぎたら、それまでに読み終えた候補の中での最善手を返す。
+ * previousBest（前の深さの最善手。なければ NO_SQUARE）を最初に読むため、
+ * 途中までの結果も前の深さの結果より信頼できる。
  */
 export const findBestMove = (
   session: SearchSession,
   depth: number,
   deadline: number,
   alphaOrig: number,
-  beta: number
+  beta: number,
+  previousBest: number
 ): FindBestMoveResult => {
   const { board, side, tt, stats } = session;
   const usesQSearch =
@@ -364,6 +416,7 @@ export const findBestMove = (
     leafCache:
       session.qsearch === null || usesQSearch ? session.leafCache : null,
     qsearch: usesQSearch ? session.qsearch : null,
+    vcfFailed: session.vcfFailed,
     stats,
     history: new MoveHistory(depth),
     moveBuffers: Array.from(
@@ -375,12 +428,11 @@ export const findBestMove = (
     aborted: false,
   };
   const { hashHigh, hashLow } = board;
-  const slot = tt.find(hashHigh, hashLow);
   const squares = generateRootMoves(
     session,
     ctx.history,
     depth,
-    slot === TT_MISS ? NO_SQUARE : tt.bestMoveAt(slot)
+    previousBest
   );
 
   stats.nodes.total++;
@@ -400,13 +452,14 @@ export const findBestMove = (
 
   if (board.isWinningMove(squares[0], side)) {
     stats.nodes.immediateWin++;
-    return { square: squares[0], score: AI_SCORES.WIN };
+    return {
+      square: squares[0],
+      score: AI_SCORES.WIN - 1,
+      completed: true,
+      candidateCount: squares.length,
+    };
   }
 
-  const usesRootPvs =
-    PVS_CONFIG.ENABLE_ROOT_PVS ||
-    (SEARCH_TUNING_FEATURES.ENABLE_CONDITIONAL_ROOT_PVS &&
-      depth >= SEARCH_TUNING_CONFIG.ROOT_PVS_MIN_DEPTH);
   const opponent = opponentSide(side);
   let alpha = alphaOrig;
   let bestSquare = squares[0];
@@ -417,15 +470,15 @@ export const findBestMove = (
     let score = Infinity;
     if (!isTimeUp(ctx)) {
       board.place(square, side);
-      if (usesRootPvs && i > 0 && alpha !== -Infinity) {
+      if (i > 0 && alpha !== -Infinity) {
         stats.pvs.nullSearches++;
-        score = -negamax(ctx, depth - 1, opponent, -(alpha + 1), -alpha, square);
+        score = -negamax(ctx, depth - 1, 1, opponent, -(alpha + 1), -alpha, square);
         if (score > alpha && !ctx.aborted) {
           stats.pvs.fullResearches++;
-          score = -negamax(ctx, depth - 1, opponent, -beta, -alpha, square);
+          score = -negamax(ctx, depth - 1, 1, opponent, -beta, -alpha, square);
         }
       } else {
-        score = -negamax(ctx, depth - 1, opponent, -beta, -alpha, square);
+        score = -negamax(ctx, depth - 1, 1, opponent, -beta, -alpha, square);
       }
       board.undo(square, side);
     }
@@ -434,7 +487,13 @@ export const findBestMove = (
       if (verboseLog) {
         console.log(`[Minimax] depth=${depth} timed out before completion`);
       }
-      return NO_RESULT;
+      if (i === 0) return NO_RESULT;
+      return {
+        square: bestSquare,
+        score: bestScore,
+        completed: false,
+        candidateCount: squares.length,
+      };
     }
 
     if (score > bestScore) {
@@ -455,5 +514,10 @@ export const findBestMove = (
       `[Minimax] depth=${depth} best=${formatSquare(bestSquare)}, score=${bestScore}`
     );
   }
-  return { square: bestSquare, score: bestScore };
+  return {
+    square: bestSquare,
+    score: bestScore,
+    completed: true,
+    candidateCount: squares.length,
+  };
 };

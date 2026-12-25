@@ -70,18 +70,6 @@ export interface SearchTimeStats {
   aborted: boolean;
   /** 直近の反復深化 1 回の所要時間 [ms] */
   lastIterationMs: number;
-  /** 時間予測により次の深度をスキップした回数 */
-  predictedSkips: number;
-  /** 時間予測で打ち切ったときの残り時間 [ms] */
-  remainingAtSkipMs: number;
-  /** adaptive 時間予測が使用されたか */
-  adaptivePredictionUsed: boolean;
-  /** adaptive 予測が算出した推定時間（診断用） [ms] */
-  adaptiveEstimateMs: number;
-  /** 比率計算に使用したサンプル数 */
-  adaptiveRatioSamples: number;
-  /** 採用された推定比率（診断用） */
-  adaptiveMedianRatio: number;
 }
 
 /** ノード関連の統計 */
