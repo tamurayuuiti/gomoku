@@ -98,7 +98,7 @@ export const AI_LEVEL_TABLE: Record<AiLevel, AiLevelParams> = {
   1: { label: '初級', depth: 3,  timeLimitMs: 250,  minThinkDisplayMs: 300 },
   2: { label: '中級', depth: 6,  timeLimitMs: 600,  minThinkDisplayMs: 450 },
   3: { label: '上級', depth: 9,  timeLimitMs: 1000, minThinkDisplayMs: 550 },
-  4: { label: '最強', depth: 30, timeLimitMs: 1500, minThinkDisplayMs: 650 },
+  4: { label: '最強', depth: 30, timeLimitMs: 1000, minThinkDisplayMs: 650 },
 };
 
 /** 既定の AI レベル（初回ロード時のデフォルト） */
