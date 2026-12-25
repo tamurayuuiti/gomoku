@@ -33,7 +33,7 @@ export const createSearchStats = (
   lastMove: Position | null,
   aiLevel: AiLevel | null = null
 ): SearchStats => ({
-  schemaVersion: 12,
+  schemaVersion: 13,
   turn,
   searchMode,
   aiLevel,
@@ -47,12 +47,6 @@ export const createSearchStats = (
     limitMs: timeLimitMs,
     aborted: false,
     lastIterationMs: 0,
-    predictedSkips: 0,
-    remainingAtSkipMs: 0,
-    adaptivePredictionUsed: false,
-    adaptiveEstimateMs: 0,
-    adaptiveRatioSamples: 0,
-    adaptiveMedianRatio: 0,
   },
   nodes: {
     total: 0,
@@ -171,12 +165,6 @@ export const mergeCacheStats = (
  */
 export const finalizeSearchStats = (stats: SearchStats): void => {
   stats.time.elapsedMs = Math.round(stats.time.elapsedMs);
-  stats.time.adaptiveEstimateMs = Number.isFinite(stats.time.adaptiveEstimateMs)
-    ? Math.round(stats.time.adaptiveEstimateMs)
-    : 0;
-  stats.time.adaptiveMedianRatio = Number.isFinite(stats.time.adaptiveMedianRatio)
-    ? Math.round(stats.time.adaptiveMedianRatio * 100) / 100
-    : 0;
 
   stats.tt.hitRate =
     stats.tt.lookups > 0 ? stats.tt.hits / stats.tt.lookups : 0;
@@ -302,11 +290,6 @@ export const logSearchSummary = (stats: SearchStats): void => {
     `lmrRS=${stats.lmr.researches} ` +
     `ttFinal=${stats.tt.finalSize} ` +
     `leafEval=${stats.nodes.leafEvals} ` +
-    `timeSkip=${stats.time.predictedSkips} ` +
-    `adpUsed=${stats.time.adaptivePredictionUsed ? 1 : 0} ` +
-    `adpEst=${stats.time.adaptiveEstimateMs}ms ` +
-    `adpSamples=${stats.time.adaptiveRatioSamples} ` +
-    `adpRatio=${stats.time.adaptiveMedianRatio.toFixed(2)} ` +
     `aspFailRate=${aspFailRate}% ` +
     `rfInc=${stats.candidates.rootForcedIncluded} ` +
     `rfMiss=${stats.candidates.rootForcedMissing} ` +
@@ -448,8 +431,6 @@ export interface GameSessionStats {
   aspirationAdaptiveExpansions: number;
   /** Aspiration WIN/LOSS 付近無効化回数 */
   aspirationDisabledNearWin: number;
-  /** 時間予測による打ち切り回数 */
-  timePredictedSkips: number;
   /** root で既存候補に不足していた必須 forced move を追加した件数 */
   rootForcedIncluded: number;
   /** root で既存候補に不足していた必須 forced move の件数 */
@@ -508,12 +489,6 @@ export interface GameSessionStats {
   qsearchSkippedLowDepth: number;
   /** qsearch option skip 回数 */
   qsearchSkippedByOption: number;
-  /** adaptive 時間予測が使用された手数 */
-  adaptivePredictionUsedCount: number;
-  /** adaptive 時間予測の推定比率合計（平均計算用） */
-  adaptiveMedianRatioSum: number;
-  /** adaptive 時間予測の推定比率平均 */
-  adaptiveMedianRatioAvg: number;
 }
 
 // ============================================================
@@ -526,7 +501,7 @@ const createGameSessionStats = (
   aiPlayer: Player | null,
   aiLevel: AiLevel | null
 ): GameSessionStats => ({
-  schemaVersion: 12,
+  schemaVersion: 13,
   result: null,
   aiPlayer,
   aiLevel,
@@ -571,7 +546,6 @@ const createGameSessionStats = (
   aspirationWindowMax: 0,
   aspirationAdaptiveExpansions: 0,
   aspirationDisabledNearWin: 0,
-  timePredictedSkips: 0,
   rootForcedIncluded: 0,
   rootForcedMissing: 0,
   rootMoveRejectedByForbidden: 0,
@@ -601,9 +575,6 @@ const createGameSessionStats = (
   qsearchSkippedLowTime: 0,
   qsearchSkippedLowDepth: 0,
   qsearchSkippedByOption: 0,
-  adaptivePredictionUsedCount: 0,
-  adaptiveMedianRatioSum: 0,
-  adaptiveMedianRatioAvg: 0,
 });
 
 // ============================================================
@@ -713,13 +684,6 @@ export const recordMoveToSession = (
   s.leafCacheLookups += stats.leafCache.lookups;
   s.leafCacheHits += stats.leafCache.hits;
 
-  s.timePredictedSkips += stats.time.predictedSkips;
-
-  if (stats.time.adaptivePredictionUsed) {
-    s.adaptivePredictionUsedCount += 1;
-    s.adaptiveMedianRatioSum += stats.time.adaptiveMedianRatio;
-  }
-
   s.rootForcedIncluded += stats.candidates.rootForcedIncluded;
   s.rootForcedMissing += stats.candidates.rootForcedMissing;
 
@@ -795,19 +759,12 @@ const finalizeGameSessionDerivedStats = (s: GameSessionStats): void => {
     s.leafCacheLookups > 0
       ? s.leafCacheHits / s.leafCacheLookups
       : 0;
-  s.adaptiveMedianRatioAvg =
-    s.adaptivePredictionUsedCount > 0
-      ? s.adaptiveMedianRatioSum / s.adaptivePredictionUsedCount
-      : 0;
 
   if (!Number.isFinite(s.ttHitRate)) {
     s.ttHitRate = 0;
   }
   if (!Number.isFinite(s.leafCacheHitRate)) {
     s.leafCacheHitRate = 0;
-  }
-  if (!Number.isFinite(s.adaptiveMedianRatioAvg)) {
-    s.adaptiveMedianRatioAvg = 0;
   }
 };
 
@@ -872,9 +829,6 @@ const logGameSessionSummary = (s: GameSessionStats): void => {
     `aspAdapt=${s.aspirationAdaptiveExpansions} ` +
     `aspNearOff=${s.aspirationDisabledNearWin} ` +
     `leafEval=${s.leafEvalCalls} ` +
-    `timeSkip=${s.timePredictedSkips} ` +
-    `adpUsedMoves=${s.adaptivePredictionUsedCount} ` +
-    `adpRatioAvg=${s.adaptiveMedianRatioAvg.toFixed(2)} ` +
     `abortRate=${abortRate}% ` +
     `aspFailRate=${aspFailRate}% ` +
     `secHits=${s.leafCacheHits} ` +

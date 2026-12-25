@@ -18,6 +18,7 @@ npm run arena
 | 過去の版と比べる | `npm run arena -- --base v3.3.0` |
 | 複数の版と順に比べる | `npm run arena -- --base main --base v3.0.0` |
 | アプリの「最強」と同じ条件で比べる | `npm run arena -- --level 4` |
+| 深さの上限を変えた効果を、変更前の上限と比べる | `npm run arena -- --level 4 --base-depth 12` |
 | 高速化や整理で弱くなっていないかを判定する | `npm run arena -- --test nonreg` |
 | 判定せずに強さの差を測る | `npm run arena -- --test fixed --pairs 100` |
 | 基盤に偏りがないか確かめる（互角になるはず） | `npm run arena -- --candidate main --test fixed --pairs 100` |

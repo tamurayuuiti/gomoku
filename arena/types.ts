@@ -68,6 +68,8 @@ export interface WorkerInit {
   candidateUrl: string;
   baseUrl: string;
   limit: ThinkLimit;
+  /** 比較対象の版だけに使う深さの上限。null なら limit と同じ */
+  baseDepth: number | null;
   useForbiddenRule: boolean;
 }
 

@@ -11,8 +11,10 @@
 //   - 思考単位（calculateNextMove 呼び出し単位）で新規インスタンスを生成する。
 //   - 反復深化の各深さで同じインスタンスを共有し、浅い探索結果を深い探索で活用する。
 //   - スコアは、その局面で次に打つ側から見た値で保存する。
+//   - 勝敗が証明されたスコアは root からの手数を含む。同じ局面は石の数が同じで、
+//     root からの手数も必ず同じになるため、換算せずに再利用できる。
 
-import { TT_TABLE_SIZE } from './constants';
+import { PROVEN_SCORE, TT_TABLE_SIZE } from './constants';
 
 /** テーブルインデックス算出用のビットマスク（TT_TABLE_SIZE が 2 の累乗であることを利用） */
 const INDEX_MASK = TT_TABLE_SIZE - 1;
@@ -82,12 +84,14 @@ export class TranspositionTable {
 
   /**
    * スロットのスコアで探索を打ち切れるかを返す。
-   * 必要な深さに満たない結果は使わない。
+   * 必要な深さに満たない結果は、勝敗が証明されたものだけを使う。
    */
   canCutoff(slot: number, depth: number, alpha: number, beta: number): boolean {
-    if (this.depths[slot] < depth) return false;
-    const flag = this.flags[slot];
     const score = this.scores[slot];
+    if (this.depths[slot] < depth && Math.abs(score) < PROVEN_SCORE) {
+      return false;
+    }
+    const flag = this.flags[slot];
     const usable =
       flag === TT_EXACT ||
       (flag === TT_LOWERBOUND && score >= beta) ||
