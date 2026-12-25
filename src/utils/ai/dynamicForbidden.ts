@@ -2,7 +2,7 @@
 // 限定動的禁手と禁手キャッシュを担うモジュール。
 //
 // 責務:
-//   - Black 手番時のみ root / shallow node で禁手を再判定する。
+//   - Black 手番時のみ、探索木の各ノードで禁手を判定する。
 //   - 禁手判定結果を Zobrist hash + move index ベースでキャッシュする。
 //   - 候補手として許可するかどうかだけを返す。
 //
@@ -55,7 +55,6 @@ export interface DynamicForbiddenController {
   shouldFilterNode(
     player: Player,
     isRoot: boolean,
-    depth: number,
     stats?: SearchStats
   ): boolean;
 
@@ -151,7 +150,6 @@ export const createDynamicForbiddenController = (
     shouldFilterNode(
       player: Player,
       isRoot: boolean,
-      depth: number,
       stats?: SearchStats
     ): boolean {
       if (!isMasterEnabled()) {
@@ -180,15 +178,6 @@ export const createDynamicForbiddenController = (
       }
 
       if (!THREAT_FORBIDDEN_FEATURES.ENABLE_DYNAMIC_FORBIDDEN_INTERNAL) {
-        if (stats) {
-          stats.forbidden.dynamicSkippedDeep++;
-        }
-        return false;
-      }
-
-      if (
-        depth > THREAT_FORBIDDEN_CONFIG.DYNAMIC_FORBIDDEN_INTERNAL_MAX_DEPTH
-      ) {
         if (stats) {
           stats.forbidden.dynamicSkippedDeep++;
         }

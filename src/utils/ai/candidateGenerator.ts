@@ -38,7 +38,9 @@ import {
   evaluatePosition,
   hasStoneNearby,
   evaluatePositionWithCache,
+  opponentOf,
 } from './evaluator';
+import { wouldWin } from './threatModel';
 import {
   recordCandidateSetSize,
   isGameSessionActive,
@@ -360,6 +362,34 @@ const recordReturnedCandidates = (
 };
 
 // ============================================================
+// 五に関わる手の抽出
+// ============================================================
+
+/**
+ * 五を完成させる手を返す。なければ、相手の五を防ぐ手を返す。
+ * どちらもなければ空配列を返す。
+ *
+ * 評価値は黒の長連も五として扱うため、実際に勝ちになるかを盤面で確認する。
+ */
+const selectFiveMoves = <T extends OrderedCandidate>(
+  board: BoardState,
+  player: Player,
+  candidates: T[]
+): T[] => {
+  const wins = candidates.filter(
+    (entry) =>
+      entry.score >= AI_SCORES.WIN && wouldWin(board, entry.pos, player)
+  );
+  if (wins.length > 0) return wins;
+
+  const opponent = opponentOf(player);
+  return candidates.filter(
+    (entry) =>
+      entry.score >= AI_SCORES.DEFEND_WIN && wouldWin(board, entry.pos, opponent)
+  );
+};
+
+// ============================================================
 // 候補手生成の本体
 // ============================================================
 
@@ -401,7 +431,7 @@ const generateOrderedCandidatesInternal = (
 
   // このノードで動的禁手フィルタを使うか判定する。
   const applyDynamicForbidden = dynamicForbidden
-    ? dynamicForbidden.shouldFilterNode(player, isRoot, depth, stats)
+    ? dynamicForbidden.shouldFilterNode(player, isRoot, stats)
     : false;
 
   const isDynamicForbiddenMove = (r: number, c: number): boolean => {
@@ -445,6 +475,8 @@ const generateOrderedCandidatesInternal = (
       const isCountermove =
         AI_FEATURES.ENABLE_COUNTERMOVE && posKey === counterKey;
       const isCritical = score >= CRITICAL_SCORE_THRESHOLD;
+      // 三三・四四・長連の形は必ず CRITICAL になるため、それ以外の手は禁手判定を省く。
+      if (isCritical && isDynamicForbiddenMove(r, c)) return;
       const isTactical = isCritical || score >= AI_SCORES.CLOSED_FOUR;
       const isQuiet = !isTactical;
 
@@ -496,7 +528,6 @@ const generateOrderedCandidatesInternal = (
         ) {
           continue;
         }
-        if (isDynamicForbiddenMove(r, c)) continue;
         addBucketCandidate(r, c);
       }
     } else {
@@ -504,10 +535,15 @@ const generateOrderedCandidatesInternal = (
         for (let c = 0; c < BOARD_SIZE; c++) {
           if (board[r][c] !== null || forbiddenMoves[r][c]) continue;
           if (!hasStoneNearby(board, r, c)) continue;
-          if (isDynamicForbiddenMove(r, c)) continue;
           addBucketCandidate(r, c);
         }
       }
+    }
+
+    // 五を作れる手、なければ相手の五を防ぐ手があるなら、他の手は読まない。
+    const fiveMoves = selectFiveMoves(board, player, [...ttTier, ...criticalTier]);
+    if (fiveMoves.length > 0) {
+      return recordReturnedCandidates(stats, fiveMoves);
     }
 
     const totalCount =
@@ -632,6 +668,8 @@ const generateOrderedCandidatesInternal = (
     const isCountermove =
       AI_FEATURES.ENABLE_COUNTERMOVE && posKey === counterKey;
     const isCritical = score >= CRITICAL_SCORE_THRESHOLD;
+    // 三三・四四・長連の形は必ず CRITICAL になるため、それ以外の手は禁手判定を省く。
+    if (isCritical && isDynamicForbiddenMove(r, c)) return;
     const isTactical = isCritical || score >= AI_SCORES.CLOSED_FOUR;
     const isQuiet = !isTactical;
 
@@ -669,7 +707,6 @@ const generateOrderedCandidatesInternal = (
       ) {
         continue;
       }
-      if (isDynamicForbiddenMove(r, c)) continue;
       addCandidate(r, c);
     }
   } else {
@@ -677,7 +714,6 @@ const generateOrderedCandidatesInternal = (
       for (let c = 0; c < BOARD_SIZE; c++) {
         if (board[r][c] !== null || forbiddenMoves[r][c]) continue;
         if (!hasStoneNearby(board, r, c)) continue;
-        if (isDynamicForbiddenMove(r, c)) continue;
         addCandidate(r, c);
       }
     }

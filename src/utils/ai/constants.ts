@@ -107,18 +107,9 @@ export const DEFAULT_AI_LEVEL: AiLevel = 3;
 // ============================================================
 
 /**
- * 全盤評価・形状ボーナスなどの評価関数設定。
+ * 着手順を決める位置評価（evaluatePosition）の補助項の設定。
  */
 export const EVAL_CONFIG = {
-  /**
-   * evaluateBoard で集計する上位 K 手の数。
-   * 多重脅威の評価に使う。
-   */
-  TOP_K: 3,
-  /**
-   * 2番手以降のスコアに掛ける減衰係数。
-   */
-  TOP_K_DECAY: 0.3,
   /**
    * 形状ボーナス: 近接自石 1 個あたりのボーナス。
    * 通常評価分支でのみ使用し、即時戦術スコアには影響しない。
@@ -132,27 +123,45 @@ export const EVAL_CONFIG = {
    * SINGLE（1）の 1/20 に抑え、素点が異なる候補の順位を逆転させない。
    */
   POSITION_BONUS_MAX: 0.05,
+} as const;
+
+/**
+ * 葉ノードの全盤評価（evaluateBoard）の設定。
+ *
+ * 値は、次の大小関係を保つ必要がある。
+ *   実際の勝敗（AI_SCORES.WIN） > WINNING > OPEN_FOUR_NEXT > FOUR_THREE_NEXT > 通常の攻撃力
+ */
+export const LEAF_EVAL_CONFIG = {
   /**
-   * 脅威密度ボーナスの係数。
-   * 盤面全体の中小脅威の累積価値を補助的に加算する。
-   * ENABLE_THREAT_DENSITY が有効な場合のみ参照される。
+   * 1 方向の形ごとの価値。並びは evaluator.ts の PATTERN_INDEX と対応する。
+   * 五・活四は個別に判定するため 0 とする。
    */
-  THREAT_DENSITY_COEFFICIENT: 0.01,
-  /**
-   * 脅威密度ボーナスの絶対上限。
-   * CLOSED_TWO（10）の 50% に抑え、戦術判断を歪めない。
-   */
-  THREAT_DENSITY_MAX: 5.0,
-  /**
-   * 脅威密度の集計対象とする最低セルスコア。
-   * この値未満のスコアは集計から除外する。
-   */
-  THREAT_DENSITY_THRESHOLD: AI_SCORES.SINGLE,
-  /**
-   * 脅威密度の集計から除外するセルスコアの閾値。
-   * 即時評価（DOUBLE_THREE 以上）のセルは脅威密度に含めない。
-   */
-  THREAT_DENSITY_EXCLUDE_THRESHOLD: AI_SCORES.DOUBLE_THREE,
+  PATTERN_VALUES: [0, 0, 1200, 1000, 150, 100, 10, 1],
+  /** 活四・四四ができるマスの加算値 */
+  OPEN_FOUR_BONUS: 3000,
+  /** 四三ができるマスの加算値 */
+  FOUR_THREE_BONUS: 2000,
+  /** 三三ができるマスの加算値（黒の禁じ手を除く） */
+  DOUBLE_THREE_BONUS: 1500,
+  /** 価値が 2 番目・3 番目のマスに掛ける重み */
+  SECOND_WEIGHT: 0.4,
+  THIRD_WEIGHT: 0.2,
+  /** 全マスの価値の合計に掛ける重み */
+  TOTAL_WEIGHT: 0.05,
+  /** 手番側の攻撃力に掛ける重み */
+  SIDE_TO_MOVE_WEIGHT: 1.2,
+  /** 次の手で五が完成する、または相手の五を防げない局面 */
+  WINNING: 900_000,
+  /** 手番側が次に活四・四四を作れる局面の加算値 */
+  OPEN_FOUR_NEXT: 400_000,
+  /** 手番側が次に四三を作れる局面の加算値 */
+  FOUR_THREE_NEXT: 60_000,
+  /** 相手の活四点がこの数以上なら、複数の活三があるとみなす */
+  MULTIPLE_THREAT_CELLS: 3,
+  /** 相手に複数の活三がある局面の減点 */
+  MULTIPLE_THREAT_PENALTY: 40_000,
+  /** 相手の四・活三を防ぐために手番を使う局面の減点 */
+  FORCED_REPLY_PENALTY: 2500,
 } as const;
 
 // ============================================================
@@ -339,7 +348,7 @@ export const SEARCH_TUNING_CONFIG: {
    * Static Eval Cache の世代。
    * 評価関数変更時はこの値を増やす。
    */
-  STATIC_EVAL_VERSION: 4n,
+  STATIC_EVAL_VERSION: 5n,
 
   // Aspiration 関連は master flag OFF のため inactive。
   ASPIRATION_WINDOW_OVERRIDE: 200,
@@ -395,6 +404,8 @@ export const THREAT_FORBIDDEN_FEATURES = {
   ENABLE_DYNAMIC_FORBIDDEN: true,
   /** root node で動的禁手を適用 */
   ENABLE_DYNAMIC_FORBIDDEN_ROOT: true,
+  /** internal node で動的禁手を適用 */
+  ENABLE_DYNAMIC_FORBIDDEN_INTERNAL: true,
   /** 動的禁手判定結果のキャッシュ */
   ENABLE_FORBIDDEN_CACHE: true,
 
@@ -414,11 +425,6 @@ export const THREAT_FORBIDDEN_FEATURES = {
    * 現在 OFF（experimental / v2.0.0 固定）。
    */
   ENABLE_OPEN_THREE_DEFENSE: false,
-  /**
-   * internal node で動的禁手を適用。
-   * 現在 OFF（experimental / v2.0.0 固定）。
-   */
-  ENABLE_DYNAMIC_FORBIDDEN_INTERNAL: false,
 } as const;
 
 /**
@@ -432,8 +438,6 @@ export const THREAT_FORBIDDEN_CONFIG = {
   INTERNAL_FORCED_MAX_DEPTH: 4,
   /** internal forced move list 生成時の候補手上限 */
   INTERNAL_FORCED_MAX_CANDIDATES: 32,
-  /** internal 動的禁手を有効化した場合の最大残り深度 */
-  DYNAMIC_FORBIDDEN_INTERNAL_MAX_DEPTH: 2,
   /** 禁手キャッシュの最大エントリ数 */
   FORBIDDEN_CACHE_LIMIT: 20_000,
   /** 禁手キャッシュ上限到達時の eviction 割合 */
@@ -577,15 +581,9 @@ export const EVALUATION_FEATURES = {
    * 有効時、EVAL_CONFIG.POSITION_BONUS_MAX を最大値とする二次減衰を適用する。
    * 無効時、POSITION_BONUS_EPSILON を最大値とする線形減衰を維持する。
    * move ordering（evaluatePosition / evaluatePositionWithCache）のみに適用し、
-   * 葉評価（scoreFromLineCache）には影響しない。
+   * 葉評価（evaluateBoard）には影響しない。
    */
   ENABLE_ENHANCED_POSITION_BONUS: true,
-  /**
-   * 脅威密度ボーナスを有効化。
-   * 有効時、Top-K に漏れる中小脅威の累積価値を補助項として最終スコアに加算する。
-   * 無効時、脅威密度の集計を行わず現行挙動を維持する。
-   */
-  ENABLE_THREAT_DENSITY: true,
 } as const;
 
 // ============================================================

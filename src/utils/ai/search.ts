@@ -274,13 +274,11 @@ const recordNormalMoveSessionAndFinalizeWin = (
  * 1回の calculateNextMove 全体で共有する Static Eval Cache を生成する。
  */
 const createPerMoveStaticEvalCache = (
-  forbiddenMoves: boolean[][],
   aiPlayer: Player
 ): StaticEvalCache | null => {
   if (!SEARCH_TUNING_FEATURES.ENABLE_STATIC_EVAL_CACHE) return null;
   return createStaticEvalCache({
     aiPlayer,
-    forbiddenMoves,
     candidateSetEnabled: AI_FEATURES.ENABLE_INCREMENTAL_CANDIDATES,
   });
 };
@@ -627,10 +625,7 @@ const runFixedDepthSearch = ({
   );
 
   const tt = new TranspositionTable();
-  const staticEvalCache = createPerMoveStaticEvalCache(
-    forbiddenMoves,
-    currentTurn
-  );
+  const staticEvalCache = createPerMoveStaticEvalCache(currentTurn);
 
   const result = findBestMove(
     board,
@@ -764,10 +759,7 @@ const runIterativeDeepeningSearch = ({
    * Static Eval Cache を calculateNextMove 単位で 1 回だけ生成し、
    * 反復深化の全 depth / Aspiration 再探索で共有する。
    */
-  const staticEvalCache = createPerMoveStaticEvalCache(
-    forbiddenMoves,
-    currentTurn
-  );
+  const staticEvalCache = createPerMoveStaticEvalCache(currentTurn);
 
   let best: Position | null = null;
   let completedDepth = 0;
