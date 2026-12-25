@@ -34,22 +34,6 @@ export const DIAGNOSTICS_CONFIG: {
 };
 
 // ============================================================
-// 時間計測
-// ============================================================
-
-/**
- * 時間計測専用。
- * 探索結果や評価値には影響しない。
- */
-export const TIMING_DIAGNOSTICS_CONFIG = {
-  /** checkWin の時間計測 */
-  ENABLE_CHECKWIN_TIMING: true,
-
-  /** 葉評価の時間計測 */
-  ENABLE_LEAF_TIMING: true,
-} as const;
-
-// ============================================================
 // デバッグ用 Flag
 // ============================================================
 
@@ -58,18 +42,6 @@ export const TIMING_DIAGNOSTICS_CONFIG = {
  * すべて既定 OFF。本番挙動には影響しない。
  */
 export const DIAGNOSTICS_DEBUG_FLAGS = {
-  /** searchState の board undo 監査 */
-  ENABLE_STATE_AUDIT: false,
-
-  /** VCF 状態監査 */
-  ENABLE_VCF_STATE_AUDIT: false,
-
   /** VCF 詳細ログ */
   ENABLE_VCF_VERBOSE_LOG: false,
-
-  /** qsearch 状態監査 */
-  ENABLE_QSEARCH_STATE_AUDIT: false,
-
-  /** qsearch 詳細ログ */
-  ENABLE_QSEARCH_VERBOSE_LOG: false,
 } as const;

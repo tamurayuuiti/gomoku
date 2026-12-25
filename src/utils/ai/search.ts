@@ -27,23 +27,15 @@ import {
   AI_FEATURES,
   SEARCH_TUNING_FEATURES,
   SEARCH_TUNING_CONFIG,
-  THREAT_FORBIDDEN_FEATURES,
-  VCF_FEATURES,
 } from './constants';
-import { findBestMove } from './minimax';
+import { LeafCache } from './leafCache';
+import { findBestMove, type SearchSession } from './minimax';
 import { TranspositionTable } from './transpositionTable';
-import { hasStoneNearby } from './evaluator';
-import {
-  createStaticEvalCache,
-  type StaticEvalCache,
-} from './staticEvalCache';
-import {
-  createDynamicForbiddenController,
-  type DynamicForbiddenController,
-} from './dynamicForbidden';
+import { SearchBoard } from './searchBoard';
+import { NO_SQUARE, SQUARE_COUNT, toPosition, toSide, toSquare } from './square';
 import {
   createSearchStats,
-  mergeTTStats,
+  mergeCacheStats,
   finalizeSearchStats,
   logSearchSummary,
   shouldLogVerboseSearch,
@@ -127,10 +119,6 @@ const startGameSessionForMove = (
 /**
  * AI の着手が勝利かどうかを判定する。
  * board を一時的に書き換えて checkWin を呼び、すぐ復元する。
- *
- * 注意:
- * threatModel.wouldWin とは「着手マスが空でない場合」の挙動が異なるため、
- * v2.0.0 前の低リスク整理ではあえてこの local 実装を維持する。
  */
 const isWinningMove = (
   board: BoardState,
@@ -226,15 +214,15 @@ const resolveSearchParameters = (
  *
  * 注意:
  * - elapsedMs の設定は呼び出し側で行う。
- * - TT 統計は fixed / iterative のみでマージする。
- * - center / VCF は tt = null を渡す。
+ * - キャッシュの統計は fixed / iterative のみでマージする。
+ * - center / VCF は session = null を渡す。
  */
 const finalizeSearchStatsAndLog = (
   stats: SearchStats,
-  tt: TranspositionTable | null
+  session: SearchSession | null
 ): void => {
-  if (tt) {
-    mergeTTStats(stats, tt.stats);
+  if (session) {
+    mergeCacheStats(stats, session.tt.stats, session.leafCache);
   }
   finalizeSearchStats(stats);
   logSearchSummary(stats);
@@ -267,35 +255,107 @@ const recordNormalMoveSessionAndFinalizeWin = (
 };
 
 // ============================================================
-// 1手単位共有コントローラ / キャッシュ
+// 1 手単位の探索状態
 // ============================================================
 
-/**
- * 1回の calculateNextMove 全体で共有する Static Eval Cache を生成する。
- */
-const createPerMoveStaticEvalCache = (
-  aiPlayer: Player
-): StaticEvalCache | null => {
-  if (!SEARCH_TUNING_FEATURES.ENABLE_STATIC_EVAL_CACHE) return null;
-  return createStaticEvalCache({
-    aiPlayer,
-    candidateSetEnabled: AI_FEATURES.ENABLE_INCREMENTAL_CANDIDATES,
-  });
-};
+/** 禁手ルールが有効かを返す。指定がなければ有効として扱う */
+const isForbiddenRuleEnabled = (options?: SearchOptions): boolean =>
+  options?.forbiddenRuleEnabled !== false;
+
+interface SearchSessionParams {
+  board: BoardState;
+  forbiddenMoves: boolean[][];
+  currentTurn: Player;
+  options: SearchOptions | undefined;
+  stonesBefore: number;
+  forbiddenRuleEnabled: boolean;
+  maxDepth: number;
+  timeLimitMs: number | null;
+  lastMove: Position | null;
+}
 
 /**
- * 1回の calculateNextMove 全体で共有する DynamicForbiddenController を生成する。
+ * Root VCF を実行し、勝ち証明があれば着手を返す。
+ * なければ、反復深化の全深さで共有する探索状態を返す。
  */
-const createPerMoveDynamicForbidden = (
-  options?: SearchOptions
-): DynamicForbiddenController =>
-  createDynamicForbiddenController({
-    forbiddenRuleEnabled: options?.forbiddenRuleEnabled,
-  });
+const startSearch = (
+  {
+    board,
+    forbiddenMoves,
+    currentTurn,
+    options,
+    stonesBefore,
+    forbiddenRuleEnabled,
+    maxDepth,
+    timeLimitMs,
+    lastMove,
+  }: SearchSessionParams,
+  deadline: number,
+  stats: SearchStats
+): { vcfMove: Position } | { vcfMove: null; session: SearchSession } => {
+  const searchBoard = new SearchBoard(board);
+  const side = toSide(currentTurn);
+  const rootForbidden = new Uint8Array(SQUARE_COUNT);
+  for (let row = 0; row < BOARD_SIZE; row++) {
+    for (let col = 0; col < BOARD_SIZE; col++) {
+      if (forbiddenMoves[row][col]) rootForbidden[toSquare(row, col)] = 1;
+    }
+  }
+
+  const vcfSquare = runRootVcf(
+    {
+      board: searchBoard,
+      side,
+      rootForbidden,
+      ruleEnabled: forbiddenRuleEnabled,
+      maxDepth,
+      timeLimitMs,
+      stones: stonesBefore,
+      options,
+    },
+    stats
+  );
+  if (vcfSquare !== NO_SQUARE) return { vcfMove: toPosition(vcfSquare) };
+
+  return {
+    vcfMove: null,
+    session: {
+      board: searchBoard,
+      side,
+      lastSquare: lastMove ? toSquare(lastMove.row, lastMove.col) : NO_SQUARE,
+      rootForbidden,
+      forbiddenRuleEnabled,
+      tt: new TranspositionTable(),
+      leafCache: new LeafCache(),
+      qsearch: createQSearchController(
+        { forbiddenRuleEnabled, timeLimitMs, deadline, maxDepth, stonesBefore, options },
+        stats
+      ),
+      stats,
+    },
+  };
+};
 
 // ============================================================
 // root 禁手フォールバック
 // ============================================================
+
+/**
+ * 指定セルの周辺（SEARCH_RANGE 以内）に石があるか判定する。
+ */
+const hasStoneNearby = (
+  board: BoardState,
+  row: number,
+  col: number
+): boolean => {
+  const range = AI_CONFIG.SEARCH_RANGE;
+  for (let r = row - range; r <= row + range; r++) {
+    for (let c = col - range; c <= col + range; c++) {
+      if (board[r]?.[c]) return true;
+    }
+  }
+  return false;
+};
 
 /**
  * root 最終着手が動的禁手に抵触するか簡易再検証する。
@@ -307,16 +367,10 @@ const isRootMoveDynamicallyForbidden = (
   board: BoardState,
   move: Position,
   player: Player,
-  dynamicForbidden: DynamicForbiddenController
+  forbiddenRuleEnabled: boolean
 ): boolean => {
   if (player !== 'Black') return false;
-  if (!dynamicForbidden.ruleEnabled) return false;
-  if (
-    !THREAT_FORBIDDEN_FEATURES.ENABLE_DYNAMIC_FORBIDDEN ||
-    !THREAT_FORBIDDEN_FEATURES.ENABLE_DYNAMIC_FORBIDDEN_ROOT
-  ) {
-    return false;
-  }
+  if (!forbiddenRuleEnabled) return false;
   return checkForbiddenMove(board, move, player).isForbidden;
 };
 
@@ -331,17 +385,12 @@ const findLegalFallbackMove = (
   board: BoardState,
   forbiddenMoves: boolean[][],
   player: Player,
-  dynamicForbidden: DynamicForbiddenController
+  forbiddenRuleEnabled: boolean
 ): Position | null => {
   const isLegal = (row: number, col: number): boolean => {
     if (board[row][col] !== null) return false;
     if (forbiddenMoves[row][col]) return false;
-    if (
-      player === 'Black' &&
-      dynamicForbidden.ruleEnabled &&
-      THREAT_FORBIDDEN_FEATURES.ENABLE_DYNAMIC_FORBIDDEN &&
-      THREAT_FORBIDDEN_FEATURES.ENABLE_DYNAMIC_FORBIDDEN_ROOT
-    ) {
+    if (player === 'Black' && forbiddenRuleEnabled) {
       if (checkForbiddenMove(board, { row, col }, player).isForbidden) {
         return false;
       }
@@ -382,7 +431,7 @@ const resolveRootForbiddenFallback = (
   board: BoardState,
   forbiddenMoves: boolean[][],
   player: Player,
-  dynamicForbidden: DynamicForbiddenController,
+  forbiddenRuleEnabled: boolean,
   stats: SearchStats,
   candidateMove: Position | null,
   candidateScore: number | null
@@ -396,7 +445,7 @@ const resolveRootForbiddenFallback = (
       board,
       move,
       player,
-      dynamicForbidden
+      forbiddenRuleEnabled
     )
   ) {
     stats.forbidden.rootMoveRejectedByForbidden++;
@@ -404,7 +453,7 @@ const resolveRootForbiddenFallback = (
       board,
       forbiddenMoves,
       player,
-      dynamicForbidden
+      forbiddenRuleEnabled
     );
     score = null;
   }
@@ -417,69 +466,10 @@ const resolveRootForbiddenFallback = (
 // ============================================================
 
 /**
- * Root VCF を実行し、勝ち証明があれば安全検証の上で着手を返す。
- *
- * 返り値が null の場合は通常探索へ委譲する。
- */
-const tryRootVcfMove = (
-  board: BoardState,
-  forbiddenMoves: boolean[][],
-  currentTurn: Player,
-  dynamicForbidden: DynamicForbiddenController,
-  options: SearchOptions | undefined,
-  maxDepth: number,
-  timeLimitMs: number | null,
-  stonesBefore: number,
-  stats: SearchStats
-): Position | null => {
-  const result = runRootVcf(
-    {
-      board,
-      forbiddenMoves,
-      mover: currentTurn,
-      ruleEnabled: dynamicForbidden.ruleEnabled,
-      maxDepth,
-      timeLimitMs,
-      stones: stonesBefore,
-      options,
-    },
-    stats
-  );
-
-  if (
-    result.outcome !== 'WIN' ||
-    !VCF_FEATURES.ENABLE_VCF_RETURN_ON_WIN ||
-    !result.move
-  ) {
-    return null;
-  }
-
-  const move = result.move;
-  const { row, col } = move;
-
-  // 最終安全検証。
-  // VCF 内部でも合法性は確認しているが、root では二重防御を行う。
-  if (board[row][col] !== null || forbiddenMoves[row][col]) {
-    stats.vcf.rootRejectedByForbidden++;
-    return null;
-  }
-  if (
-    currentTurn === 'Black' &&
-    dynamicForbidden.ruleEnabled &&
-    checkForbiddenMove(board, move, currentTurn).isForbidden
-  ) {
-    stats.vcf.rootRejectedByForbidden++;
-    return null;
-  }
-
-  return move;
-};
-
-/**
  * VCF 早期 return 時の統計確定・セッション記録・勝利確定を行う。
  *
  * VCF は fixed / iterative と以下が異なるため、専用パスを維持する。
- * - TT 統計をマージしない
+ * - キャッシュの統計をマージしない
  * - stats.vcf.rootUsedAsFinalMove を加算する
  * - stats.nodes.immediateWin を事前に加算する
  * - recordMoveToSession(stats, stonesBefore + 1, true) を使う
@@ -519,7 +509,7 @@ const finalizeVcfReturn = (
 
 interface CenterOpeningParams {
   currentTurn: Player;
-  dynamicForbidden: DynamicForbiddenController;
+  forbiddenRuleEnabled: boolean;
   startTime: number;
   aiLevel: AiLevel | null;
 }
@@ -529,7 +519,7 @@ interface CenterOpeningParams {
  */
 const handleCenterOpening = ({
   currentTurn,
-  dynamicForbidden,
+  forbiddenRuleEnabled,
   startTime,
   aiLevel,
 }: CenterOpeningParams): Position => {
@@ -537,7 +527,7 @@ const handleCenterOpening = ({
   const centerMove: Position = { row: center, col: center };
 
   const stats = createSearchStats(currentTurn, 'center', 0, null, null, aiLevel);
-  stats.forbidden.forbiddenRuleEnabled = dynamicForbidden.ruleEnabled;
+  stats.forbidden.forbiddenRuleEnabled = forbiddenRuleEnabled;
   stats.selectedMove = centerMove;
   stats.selectedScore = 0;
   stats.completedDepth = 0;
@@ -549,34 +539,29 @@ const handleCenterOpening = ({
   return centerMove;
 };
 
-interface FixedDepthSearchRequest {
-  board: BoardState;
-  forbiddenMoves: boolean[][];
-  currentTurn: Player;
-  options: SearchOptions | undefined;
+interface FixedDepthSearchRequest extends SearchSessionParams {
   startTime: number;
-  stonesBefore: number;
-  dynamicForbidden: DynamicForbiddenController;
-  maxDepth: number;
-  lastMove: Position | null;
+  timeLimitMs: null;
   aiLevel: AiLevel | null;
 }
 
 /**
  * timeLimitMs 未指定時の固定深度探索を処理する。
  */
-const runFixedDepthSearch = ({
-  board,
-  forbiddenMoves,
-  currentTurn,
-  options,
-  startTime,
-  stonesBefore,
-  dynamicForbidden,
-  maxDepth,
-  lastMove,
-  aiLevel,
-}: FixedDepthSearchRequest): Position | null => {
+const runFixedDepthSearch = (
+  request: FixedDepthSearchRequest
+): Position | null => {
+  const {
+    board,
+    forbiddenMoves,
+    currentTurn,
+    startTime,
+    stonesBefore,
+    forbiddenRuleEnabled,
+    maxDepth,
+    lastMove,
+    aiLevel,
+  } = request;
   const stats = createSearchStats(
     currentTurn,
     'fixed',
@@ -585,24 +570,13 @@ const runFixedDepthSearch = ({
     lastMove,
     aiLevel
   );
-  stats.forbidden.forbiddenRuleEnabled = dynamicForbidden.ruleEnabled;
+  stats.forbidden.forbiddenRuleEnabled = forbiddenRuleEnabled;
 
-  // Root VCF
-  const vcfMove = tryRootVcfMove(
-    board,
-    forbiddenMoves,
-    currentTurn,
-    dynamicForbidden,
-    options,
-    maxDepth,
-    null,
-    stonesBefore,
-    stats
-  );
-  if (vcfMove) {
+  const search = startSearch(request, Infinity, stats);
+  if (search.vcfMove) {
     return finalizeVcfReturn(
       board,
-      vcfMove,
+      search.vcfMove,
       currentTurn,
       stats,
       startTime,
@@ -610,46 +584,16 @@ const runFixedDepthSearch = ({
     );
   }
 
-  // QSearchController 生成
-  const qsearchController = createQSearchController(
-    {
-      aiPlayer: currentTurn,
-      forbiddenRuleEnabled: dynamicForbidden.ruleEnabled,
-      timeLimitMs: null,
-      deadline: Infinity,
-      maxDepth,
-      stonesBefore,
-      options,
-    },
-    stats
-  );
-
-  const tt = new TranspositionTable();
-  const staticEvalCache = createPerMoveStaticEvalCache(currentTurn);
-
-  const result = findBestMove(
-    board,
-    forbiddenMoves,
-    currentTurn,
-    maxDepth,
-    Infinity,
-    tt,
-    -Infinity,
-    Infinity,
-    lastMove,
-    stats,
-    staticEvalCache,
-    dynamicForbidden,
-    qsearchController
-  );
+  const { session } = search;
+  const result = findBestMove(session, maxDepth, Infinity, -Infinity, Infinity);
 
   const resolvedFinal = resolveRootForbiddenFallback(
     board,
     forbiddenMoves,
     currentTurn,
-    dynamicForbidden,
+    forbiddenRuleEnabled,
     stats,
-    result.move,
+    result.square === NO_SQUARE ? null : toPosition(result.square),
     result.score
   );
 
@@ -661,7 +605,7 @@ const runFixedDepthSearch = ({
   stats.completedDepth = finalMove ? maxDepth : 0;
   stats.time.elapsedMs = performance.now() - startTime;
 
-  finalizeSearchStatsAndLog(stats, tt);
+  finalizeSearchStatsAndLog(stats, session);
   recordNormalMoveSessionAndFinalizeWin(
     board,
     finalMove,
@@ -673,36 +617,30 @@ const runFixedDepthSearch = ({
   return finalMove;
 };
 
-interface IterativeDeepeningSearchRequest {
-  board: BoardState;
-  forbiddenMoves: boolean[][];
-  currentTurn: Player;
-  options: SearchOptions | undefined;
+interface IterativeDeepeningSearchRequest extends SearchSessionParams {
   startTime: number;
-  stonesBefore: number;
-  dynamicForbidden: DynamicForbiddenController;
-  maxDepth: number;
   timeLimitMs: number;
-  lastMove: Position | null;
   aiLevel: AiLevel | null;
 }
 
 /**
  * timeLimitMs 指定時の反復深化を処理する。
  */
-const runIterativeDeepeningSearch = ({
-  board,
-  forbiddenMoves,
-  currentTurn,
-  options,
-  startTime,
-  stonesBefore,
-  dynamicForbidden,
-  maxDepth,
-  timeLimitMs,
-  lastMove,
-  aiLevel,
-}: IterativeDeepeningSearchRequest): Position | null => {
+const runIterativeDeepeningSearch = (
+  request: IterativeDeepeningSearchRequest
+): Position | null => {
+  const {
+    board,
+    forbiddenMoves,
+    currentTurn,
+    startTime,
+    stonesBefore,
+    forbiddenRuleEnabled,
+    maxDepth,
+    timeLimitMs,
+    lastMove,
+    aiLevel,
+  } = request;
   const stats = createSearchStats(
     currentTurn,
     'iterative',
@@ -711,27 +649,16 @@ const runIterativeDeepeningSearch = ({
     lastMove,
     aiLevel
   );
-  stats.forbidden.forbiddenRuleEnabled = dynamicForbidden.ruleEnabled;
+  stats.forbidden.forbiddenRuleEnabled = forbiddenRuleEnabled;
 
   // deadline は startTime 基準とし、Root VCF の消費時間も全体時間に含める。
   const deadline = startTime + timeLimitMs;
 
-  // Root VCF
-  const vcfMove = tryRootVcfMove(
-    board,
-    forbiddenMoves,
-    currentTurn,
-    dynamicForbidden,
-    options,
-    maxDepth,
-    timeLimitMs,
-    stonesBefore,
-    stats
-  );
-  if (vcfMove) {
+  const search = startSearch(request, deadline, stats);
+  if (search.vcfMove) {
     return finalizeVcfReturn(
       board,
-      vcfMove,
+      search.vcfMove,
       currentTurn,
       stats,
       startTime,
@@ -739,27 +666,7 @@ const runIterativeDeepeningSearch = ({
     );
   }
 
-  // QSearchController 生成（VCF 後、反復深化ループ前）
-  const qsearchController = createQSearchController(
-    {
-      aiPlayer: currentTurn,
-      forbiddenRuleEnabled: dynamicForbidden.ruleEnabled,
-      timeLimitMs,
-      deadline,
-      maxDepth,
-      stonesBefore,
-      options,
-    },
-    stats
-  );
-
-  const tt = new TranspositionTable();
-
-  /**
-   * Static Eval Cache を calculateNextMove 単位で 1 回だけ生成し、
-   * 反復深化の全 depth / Aspiration 再探索で共有する。
-   */
-  const staticEvalCache = createPerMoveStaticEvalCache(currentTurn);
+  const { session } = search;
 
   let best: Position | null = null;
   let completedDepth = 0;
@@ -829,27 +736,13 @@ const runIterativeDeepeningSearch = ({
     }
 
     // 探索実行
-    let result = findBestMove(
-      board,
-      forbiddenMoves,
-      currentTurn,
-      d,
-      effectiveDeadline,
-      tt,
-      alpha,
-      beta,
-      lastMove,
-      stats,
-      staticEvalCache,
-      dynamicForbidden,
-      qsearchController
-    );
+    let result = findBestMove(session, d, effectiveDeadline, alpha, beta);
 
     // ------------------------------------------------------------
     // Aspiration Window fail-high / fail-low 再探索
     // 安全側: どちらかに触れたら原則 full window で再探索する。
     // ------------------------------------------------------------
-    if (useAspiration && result.move !== null) {
+    if (useAspiration && result.square !== NO_SQUARE) {
       if (result.score >= beta) {
         stats.aspiration.failHigh++;
         stats.aspiration.fullResearches++;
@@ -863,19 +756,11 @@ const runIterativeDeepeningSearch = ({
         }
 
         result = findBestMove(
-          board,
-          forbiddenMoves,
-          currentTurn,
+          session,
           d,
           effectiveDeadline,
-          tt,
           -Infinity,
-          Infinity,
-          lastMove,
-          stats,
-          staticEvalCache,
-          dynamicForbidden,
-          qsearchController
+          Infinity
         );
       } else if (result.score <= alpha) {
         stats.aspiration.failLow++;
@@ -890,27 +775,19 @@ const runIterativeDeepeningSearch = ({
         }
 
         result = findBestMove(
-          board,
-          forbiddenMoves,
-          currentTurn,
+          session,
           d,
           effectiveDeadline,
-          tt,
           -Infinity,
-          Infinity,
-          lastMove,
-          stats,
-          staticEvalCache,
-          dynamicForbidden,
-          qsearchController
+          Infinity
         );
       }
     }
 
     // null = この深さは時間切れで未完了。直前の完全な結果を採用して打ち切る。
-    if (!result.move) break;
+    if (result.square === NO_SQUARE) break;
 
-    best = result.move;
+    best = toPosition(result.square);
     prevScore = result.score;
     completedDepth = d;
 
@@ -1024,7 +901,7 @@ const runIterativeDeepeningSearch = ({
     board,
     forbiddenMoves,
     currentTurn,
-    dynamicForbidden,
+    forbiddenRuleEnabled,
     stats,
     best,
     prevScore
@@ -1038,7 +915,7 @@ const runIterativeDeepeningSearch = ({
   stats.completedDepth = completedDepth;
   stats.time.elapsedMs = performance.now() - startTime;
 
-  finalizeSearchStatsAndLog(stats, tt);
+  finalizeSearchStatsAndLog(stats, session);
   recordNormalMoveSessionAndFinalizeWin(
     board,
     finalBest,
@@ -1071,13 +948,13 @@ export const calculateNextMove = (
   const { maxDepth, timeLimitMs, lastMove, aiLevel } = resolveSearchParameters(options);
 
   startGameSessionForMove(currentTurn, stonesBefore, aiLevel);
-  const dynamicForbidden = createPerMoveDynamicForbidden(options);
+  const forbiddenRuleEnabled = isForbiddenRuleEnabled(options);
 
   // 初手は中央
   if (stonesBefore === 0) {
     return handleCenterOpening({
       currentTurn,
-      dynamicForbidden,
+      forbiddenRuleEnabled,
       startTime,
       aiLevel,
     });
@@ -1092,8 +969,9 @@ export const calculateNextMove = (
       options,
       startTime,
       stonesBefore,
-      dynamicForbidden,
+      forbiddenRuleEnabled,
       maxDepth,
+      timeLimitMs: null,
       lastMove,
       aiLevel,
     });
@@ -1107,7 +985,7 @@ export const calculateNextMove = (
     options,
     startTime,
     stonesBefore,
-    dynamicForbidden,
+    forbiddenRuleEnabled,
     maxDepth,
     timeLimitMs,
     lastMove,

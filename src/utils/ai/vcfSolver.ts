@@ -5,55 +5,35 @@
 //   - root での連続四限定 VCF 探索
 //   - 勝ちが証明された場合のみ root 着手を返す
 //   - 時間予算 / node limit / max ply による安全制御
-//   - Black 禁手考慮（五連は禁手より優先）
+//   - 黒の禁じ手の考慮（五連は禁じ手より優先）
 //   - VCF 統計の更新
 //
 // 注意:
 //   - VCF の失敗は負けや最善を意味しない。
 //   - VCF の中断は不明を意味し、通常探索へ委譲する。
-//   - board / lineCache は apply / undo で必ず復元する。
+//   - 盤面は place / undo で必ず復元する。
 
-import type { BoardState, Player, Position } from '@/types/game';
 import type { SearchOptions, SearchStats } from '@/types/ai';
-import {
-  BOARD_SIZE,
-  checkForbiddenMove,
-  DIRECTIONS,
-  countStones,
-} from '@/utils/gameLogic';
-import {
-  AI_FEATURES,
-  VCF_FEATURES,
-  VCF_CONFIG,
-} from './constants';
+import { VCF_CONFIG, VCF_FEATURES } from './constants';
 import { DIAGNOSTICS_DEBUG_FLAGS } from './diagnosticsFlags';
-import { createLineCache } from './lineCache';
-import { calculateInitialHash } from './zobrist';
+import type { SearchBoard } from './searchBoard';
+import { NO_SQUARE, opponentSide, toPosition, type Side } from './square';
 import {
-  applySearchMove,
-  undoSearchMove,
-} from './searchState';
-import type { SearchStateContainers } from './searchState';
-import { createSearchStats } from './searchStats';
-import { hasStoneNearby, opponentOf, PATTERN_INDEX } from './evaluator';
-import { wouldWin, getHypotheticalPatternCounts } from './threatModel';
+  findWinningSquares,
+  findWinningSquaresAfter,
+  generateFourMoves,
+  isLegalMove,
+} from './threatModel';
 
 // ============================================================
-// 公開型
+// 型
 // ============================================================
-
-export type RootVcfOutcome =
-  | 'DISABLED'
-  | 'SKIPPED'
-  | 'WIN'
-  | 'FAIL'
-  | 'ABORTED'
-  | 'ERROR';
 
 export interface RootVcfRequest {
-  board: BoardState;
-  forbiddenMoves: boolean[][];
-  mover: Player;
+  board: SearchBoard;
+  side: Side;
+  /** root で打てないマス（添字は square、打てないなら 1） */
+  rootForbidden: Uint8Array;
   ruleEnabled: boolean;
   maxDepth: number;
   timeLimitMs: number | null;
@@ -61,73 +41,23 @@ export interface RootVcfRequest {
   options?: SearchOptions;
 }
 
-export interface RootVcfResult {
-  outcome: RootVcfOutcome;
-  move: Position | null;
-  plyToWin: number | null;
-  nodes: number;
-  maxPlyReached: number;
-  timeMs: number;
-  budgetMs: number;
-  nodeLimit: number;
-  reason: string | null;
-}
-
-// ============================================================
-// 内部型
-// ============================================================
+type VcfOutcome = 'WIN' | 'FAIL' | 'ABORTED';
 
 interface VcfContext {
-  state: SearchStateContainers;
-  mover: Player;
-  opponent: Player;
-  ruleEnabled: boolean;
-  rootForbiddenMoves: boolean[][];
-  budgetMs: number;
-  nodeLimit: number;
-  maxPly: number;
-  startTime: number;
-  nodes: number;
-  maxPlyReached: number;
-  forbiddenCache: Map<bigint, boolean>;
-  stats: SearchStats;
-}
-
-interface VcfCandidate {
-  pos: Position;
-  openFour: boolean;
-  closedFour: number;
-  order: number;
-}
-
-/**
- * VCF 勝ち証明の終端理由。
- * 診断専用で、探索挙動やスコアには影響しない。
- */
-type VcfWinKind =
-  | 'immediate'
-  | 'open-four-terminal'
-  | 'illegal-block'
-  | 'forced'
-  | null;
-
-interface VcfNodeResult {
-  outcome: 'WIN' | 'FAIL' | 'ABORTED';
-  plyToWin: number | null;
-  move: Position | null;
-  winKind: VcfWinKind;
+  readonly board: SearchBoard;
+  readonly attacker: Side;
+  readonly rootForbidden: Uint8Array;
+  readonly ruleEnabled: boolean;
+  readonly deadline: number;
+  readonly nodeLimit: number;
+  /** 勝ちが証明された root の着手。なければ NO_SQUARE */
+  rootMove: number;
+  readonly stats: SearchStats['vcf'];
 }
 
 // ============================================================
-// 定数・ヘルパー
+// 予算の解決
 // ============================================================
-
-const MASK64 = (1n << 64n) - 1n;
-const MOVE_SALT_SEED = 0x9e3779b97f4a7c15n;
-const PLAYER_SALT_BLACK = 0xbf58476d1ce4e5b9n;
-
-const moveSalt = (index: number): bigint =>
-  (BigInt(index + 1) * MOVE_SALT_SEED) & MASK64;
 
 const resolveRootBudgetMs = (
   options: SearchOptions | undefined,
@@ -163,581 +93,160 @@ const resolveRootNodeLimit = (
 };
 
 // ============================================================
-// VCF 内部処理
+// VCF 探索
 // ============================================================
 
-const isVcfTimeUp = (ctx: VcfContext): boolean =>
-  performance.now() - ctx.startTime >= ctx.budgetMs;
-
-const checkForbiddenCached = (
-  ctx: VcfContext,
-  pos: Position,
-  player: Player,
-  hash: bigint
-): boolean => {
-  if (player !== 'Black' || !ctx.ruleEnabled) return false;
-
-  const vcf = ctx.stats.vcf;
-  vcf.rootForbiddenChecks++;
-
-  if (!VCF_FEATURES.VCF_USE_FORBIDDEN_CACHE) {
-    return checkForbiddenMove(ctx.state.board, pos, player).isForbidden;
-  }
-
-  const index = pos.row * BOARD_SIZE + pos.col;
-  const key =
-    (hash ^
-      moveSalt(index) ^
-      PLAYER_SALT_BLACK ^
-      VCF_CONFIG.VCF_VERSION) &
-    MASK64;
-
-  const cached = ctx.forbiddenCache.get(key);
-  if (cached !== undefined) {
-    vcf.rootForbiddenCacheHits++;
-    return cached;
-  }
-
-  vcf.rootForbiddenCacheMisses++;
-  const result = checkForbiddenMove(ctx.state.board, pos, player).isForbidden;
-
-  const limit = VCF_CONFIG.VCF_FORBIDDEN_CACHE_LIMIT;
-  if (limit > 0) {
-    if (ctx.forbiddenCache.size >= limit) {
-      const deleteCount = Math.max(
-        1,
-        Math.floor(
-          ctx.forbiddenCache.size *
-            VCF_CONFIG.VCF_FORBIDDEN_CACHE_EVICTION_RATIO
-        )
-      );
-      let deleted = 0;
-      for (const cacheKey of ctx.forbiddenCache.keys()) {
-        ctx.forbiddenCache.delete(cacheKey);
-        deleted++;
-        if (deleted >= deleteCount) break;
-      }
-    }
-    ctx.forbiddenCache.set(key, result);
-  }
-
-  return result;
-};
-
-const isLegalVcf = (
-  ctx: VcfContext,
-  pos: Position,
-  player: Player,
-  isRootMove: boolean,
-  hash: bigint
-): boolean => {
-  const { row, col } = pos;
-  if (ctx.state.board[row][col] !== null) return false;
-
-  // root の初手のみ UI 静的 forbiddenMoves を尊重する。
-  // 再帰中は局面が変化しているため root 静的マスクは使わない。
-  if (isRootMove && ctx.rootForbiddenMoves[row][col]) return false;
-
-  if (player === 'Black' && ctx.ruleEnabled) {
-    if (checkForbiddenCached(ctx, pos, player, hash)) return false;
-  }
-
-  return true;
-};
-
 /**
- * 即時勝ち手を探す。
- *
- * 即時勝ち手は五連完成手であり、Black でも禁手より優先される。
- * したがって wouldWin を先に確認し、root 静的マスクのみ追加で見る。
+ * 攻撃側の手番から、四を打ち続けて勝てるかを読む。
  */
-const findImmediateWinMove = (
-  ctx: VcfContext,
-  player: Player,
-  isRootMove: boolean
-): Position | null => {
-  const board = ctx.state.board;
-  for (let r = 0; r < BOARD_SIZE; r++) {
-    for (let c = 0; c < BOARD_SIZE; c++) {
-      if (board[r][c] !== null) continue;
-      if (!hasStoneNearby(board, r, c)) continue;
-      if (isRootMove && ctx.rootForbiddenMoves[r][c]) continue;
-      const pos: Position = { row: r, col: c };
-      if (wouldWin(board, pos, player)) {
-        return pos;
-      }
-    }
-  }
-  return null;
-};
-
-/**
- * 着手 lastMove によって新たに生じた即時勝ちマスを列挙する。
- *
- * 新しい四は必ず lastMove を含むため、
- * lastMove を中心とした 4 方向・距離 4 以内だけを確認すれば十分。
- */
-const collectWinSquaresAfterMove = (
-  ctx: VcfContext,
-  lastMove: Position,
-  player: Player
-): Position[] => {
-  const board = ctx.state.board;
-  const result: Position[] = [];
-  const seen = new Set<number>();
-
-  for (const [dr, dc] of DIRECTIONS) {
-    for (let offset = -4; offset <= 4; offset++) {
-      if (offset === 0) continue;
-      const r = lastMove.row + dr * offset;
-      const c = lastMove.col + dc * offset;
-      if (r < 0 || r >= BOARD_SIZE || c < 0 || c >= BOARD_SIZE) continue;
-      const key = r * BOARD_SIZE + c;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      if (board[r][c] !== null) continue;
-      const pos: Position = { row: r, col: c };
-      if (wouldWin(board, pos, player)) {
-        result.push(pos);
-      }
-    }
-  }
-  return result;
-};
-
-const generateAttackerCandidates = (
-  ctx: VcfContext,
-  isRootMove: boolean,
-  hash: bigint
-): VcfCandidate[] => {
-  const board = ctx.state.board;
-  const lineCache = ctx.state.lineCache;
-  const candidates: VcfCandidate[] = [];
-  let order = 0;
-
-  for (let r = 0; r < BOARD_SIZE; r++) {
-    for (let c = 0; c < BOARD_SIZE; c++) {
-      if (board[r][c] !== null) continue;
-      if (!hasStoneNearby(board, r, c)) continue;
-
-      const pos: Position = { row: r, col: c };
-      const counts = getHypotheticalPatternCounts(
-        board,
-        lineCache,
-        r,
-        c,
-        ctx.mover
-      );
-      const currentOrder = order;
-      order++;
-
-      if (
-        counts[PATTERN_INDEX.OPEN_FOUR] === 0 &&
-        counts[PATTERN_INDEX.CLOSED_FOUR] === 0
-      ) {
-        continue;
-      }
-      if (!isLegalVcf(ctx, pos, ctx.mover, isRootMove, hash)) {
-        continue;
-      }
-
-      candidates.push({
-        pos,
-        openFour: counts[PATTERN_INDEX.OPEN_FOUR] > 0,
-        closedFour: counts[PATTERN_INDEX.CLOSED_FOUR],
-        order: currentOrder,
-      });
-    }
-  }
-
-  // 活四優先、次に閉四数降順、同点は生成順。
-  candidates.sort((a, b) => {
-    if (a.openFour !== b.openFour) {
-      return a.openFour ? -1 : 1;
-    }
-    if (a.closedFour !== b.closedFour) {
-      return b.closedFour - a.closedFour;
-    }
-    return a.order - b.order;
-  });
-
-  return candidates;
-};
-
-const searchAttacker = (
-  ctx: VcfContext,
-  ply: number,
-  hash: bigint
-): VcfNodeResult => {
-  ctx.nodes++;
-  ctx.stats.vcf.rootNodes++;
-
-  if (ctx.nodes > ctx.nodeLimit) {
-    return { outcome: 'ABORTED', plyToWin: null, move: null, winKind: null };
-  }
-  if (isVcfTimeUp(ctx)) {
-    return { outcome: 'ABORTED', plyToWin: null, move: null, winKind: null };
-  }
-  if (ply > ctx.maxPly) {
-    return { outcome: 'FAIL', plyToWin: null, move: null, winKind: null };
-  }
-
-  if (ply > ctx.maxPlyReached) {
-    ctx.maxPlyReached = ply;
-    ctx.stats.vcf.rootMaxPlyReached = ply;
-  }
-
+const searchAttacker = (ctx: VcfContext, ply: number): VcfOutcome => {
+  const { board, attacker, stats } = ctx;
   const isRoot = ply === 0;
 
-  // 1. 即時勝ち
-  const immediateWin = findImmediateWinMove(ctx, ctx.mover, isRoot);
-  if (immediateWin) {
-    ctx.stats.vcf.rootImmediateWins++;
-    return {
-      outcome: 'WIN',
-      plyToWin: ply + 1,
-      move: isRoot ? immediateWin : null,
-      winKind: 'immediate',
-    };
+  stats.rootNodes++;
+  if (
+    stats.rootNodes > ctx.nodeLimit ||
+    performance.now() >= ctx.deadline
+  ) {
+    return 'ABORTED';
+  }
+  if (ply > stats.rootMaxPlyReached) {
+    stats.rootMaxPlyReached = ply;
   }
 
-  // 即時勝ちがなく、これ以上深く読めないなら失敗。
-  if (ply >= ctx.maxPly) {
-    return { outcome: 'FAIL', plyToWin: null, move: null, winKind: null };
+  // 1. 次の手で五が完成する。
+  const immediate = findWinningSquares(board, attacker);
+  if (immediate.count > 0) {
+    if (isRoot) ctx.rootMove = immediate.square;
+    return 'WIN';
   }
 
-  // 2. 四を作る攻撃手を生成
-  const candidates = generateAttackerCandidates(ctx, isRoot, hash);
+  if (ply >= VCF_CONFIG.ROOT_VCF_MAX_PLY) return 'FAIL';
 
-  for (const candidate of candidates) {
-    const applied = applySearchMove(
-      ctx.state,
-      hash,
-      candidate.pos,
-      ctx.mover
-    );
-    try {
-      // 3. 防御側の即時勝ち確認
-      //
-      // 攻撃側が四を作っても、防御側がその時点で即時勝ちを持っていれば
-      // 防御側が先に勝つため、この攻撃枝は失敗。
-      if (VCF_FEATURES.VCF_CHECK_DEFENDER_COUNTER_WIN) {
-        const defenderImmediateWin = findImmediateWinMove(
-          ctx,
-          ctx.opponent,
-          false
-        );
-        if (defenderImmediateWin) {
-          ctx.stats.vcf.rootDefenderCounterWins++;
-          continue;
-        }
-      }
+  // 2. 相手に五があるなら、四を作っても間に合わない。
+  //    以降の手は相手の五を増やさないため、四を作った後に改めて確かめる必要はない。
+  const defender = opponentSide(attacker);
+  const mustBlock = findWinningSquares(board, defender);
+  if (mustBlock.count >= 2) return 'FAIL';
 
-      // 4. 攻撃側の即時勝ちマスを確認
-      const winSquares = collectWinSquaresAfterMove(
-        ctx,
-        candidate.pos,
-        ctx.mover
-      );
+  // 3. 四を作り、相手に受けを強制する。
+  for (const square of generateFourMoves(board, attacker, ctx.ruleEnabled)) {
+    if (isRoot && ctx.rootForbidden[square] !== 0) continue;
+    if (mustBlock.count === 1 && square !== mustBlock.square) continue;
 
-      // 即時勝ちマスが 2 箇所以上 → 受け不可
-      if (winSquares.length >= 2) {
-        if (!VCF_FEATURES.VCF_ALLOW_OPEN_FOUR_TERMINAL) {
-          continue;
-        }
-        ctx.stats.vcf.rootTerminalOpenFours++;
-        return {
-          outcome: 'WIN',
-          plyToWin: ply + 2,
-          move: isRoot ? candidate.pos : null,
-          winKind: 'open-four-terminal',
-        };
-      }
+    board.place(square, attacker);
+    const outcome = searchAfterFour(ctx, square, ply);
+    board.undo(square, attacker);
 
-      // 即時勝ちマスが 1 箇所 → 防御側はそのマスを防ぐ必要がある
-      if (winSquares.length === 1) {
-        const block = winSquares[0];
+    if (outcome === 'WIN' && isRoot) ctx.rootMove = square;
+    if (outcome !== 'FAIL') return outcome;
+  }
+  return 'FAIL';
+};
 
-        // 防御側がブロックできない（Black 禁手など）なら勝ち
-        if (!isLegalVcf(ctx, block, ctx.opponent, false, applied.nextHash)) {
-          ctx.stats.vcf.rootIllegalBlockMoves++;
-          return {
-            outcome: 'WIN',
-            plyToWin: ply + 2,
-            move: isRoot ? candidate.pos : null,
-            winKind: 'illegal-block',
-          };
-        }
+/** 攻撃側が fourSquare へ打って四を作った直後の局面を読む */
+const searchAfterFour = (
+  ctx: VcfContext,
+  fourSquare: number,
+  ply: number
+): VcfOutcome => {
+  const { board, attacker } = ctx;
+  const wins = findWinningSquaresAfter(board, fourSquare, attacker);
+  if (wins.count === 0) return 'FAIL';
 
-        // 防御側の強制ブロック
-        const blockApplied = applySearchMove(
-          ctx.state,
-          applied.nextHash,
-          block,
-          ctx.opponent
-        );
-        try {
-          const child = searchAttacker(ctx, ply + 2, blockApplied.nextHash);
-          if (child.outcome === 'WIN') {
-            return {
-              outcome: 'WIN',
-              plyToWin: child.plyToWin,
-              move: isRoot ? candidate.pos : null,
-              winKind: child.winKind ?? 'forced',
-            };
-          }
-          if (child.outcome === 'ABORTED') {
-            return {
-              outcome: 'ABORTED',
-              plyToWin: null,
-              move: null,
-              winKind: null,
-            };
-          }
-          // child FAIL → 他の攻撃手を試す。
-        } finally {
-          undoSearchMove(ctx.state, blockApplied.undo);
-        }
-      }
-      // winSquares.length === 0 は四として成立していないため失敗。
-    } finally {
-      undoSearchMove(ctx.state, applied.undo);
-    }
+  // 受けが 2 か所必要か、受けるマスが禁じ手なら防げない。
+  const defender = opponentSide(attacker);
+  if (
+    wins.count >= 2 ||
+    !isLegalMove(board, wins.square, defender, ctx.ruleEnabled)
+  ) {
+    return 'WIN';
   }
 
-  return { outcome: 'FAIL', plyToWin: null, move: null, winKind: null };
+  board.place(wins.square, defender);
+  const outcome = searchAttacker(ctx, ply + 2);
+  board.undo(wins.square, defender);
+  return outcome;
 };
 
 // ============================================================
 // 公開 API
 // ============================================================
 
+/**
+ * root で連続四による勝ちを探し、証明できた着手のマスを返す。
+ * 証明できない・条件を満たさない場合は NO_SQUARE を返す。
+ */
 export const runRootVcf = (
   req: RootVcfRequest,
-  stats: SearchStats
-): RootVcfResult => {
-  const vcf = stats.vcf;
-  const start = performance.now();
-  vcf.rootCalls++;
+  searchStats: SearchStats
+): number => {
+  const stats = searchStats.vcf;
+  const { options, timeLimitMs } = req;
+  stats.rootCalls++;
 
-  const makeResult = (
-    outcome: RootVcfOutcome,
-    move: Position | null,
-    plyToWin: number | null,
-    nodes: number,
-    maxPlyReached: number,
-    budgetMs: number,
-    nodeLimit: number,
-    reason: string | null
-  ): RootVcfResult => {
-    const timeMs = performance.now() - start;
-    vcf.rootTimeMs = timeMs;
-    vcf.rootBudgetMs = budgetMs;
-
-    if (DIAGNOSTICS_DEBUG_FLAGS.ENABLE_VCF_VERBOSE_LOG) {
-      const moveText = move ? `(${move.row},${move.col})` : 'none';
-      const plyText = plyToWin === null ? '-' : String(plyToWin);
-      const reasonText = reason === null ? '-' : reason;
-      console.log(
-        `[VCF] root ${outcome} ` +
-          `move=${moveText} ` +
-          `ply=${plyText} ` +
-          `nodes=${nodes} ` +
-          `plyReached=${maxPlyReached} ` +
-          `time=${timeMs.toFixed(1)}ms ` +
-          `budget=${Math.round(budgetMs)}ms ` +
-          `nodeLimit=${nodeLimit} ` +
-          `reason=${reasonText}`
-      );
-    }
-
-    return {
-      outcome,
-      move,
-      plyToWin,
-      nodes,
-      maxPlyReached,
-      timeMs,
-      budgetMs,
-      nodeLimit,
-      reason,
-    };
-  };
-
-  // ------------------------------------------------------------
-  // 有効性チェック
-  // ------------------------------------------------------------
-  if (
-    !VCF_FEATURES.ENABLE_VCF ||
-    !VCF_FEATURES.ENABLE_ROOT_VCF
-  ) {
-    vcf.rootDisabled++;
-    return makeResult('DISABLED', null, null, 0, 0, 0, 0, 'flag');
+  if (!VCF_FEATURES.ENABLE_ROOT_VCF) {
+    stats.rootDisabled++;
+    return NO_SQUARE;
   }
-  if (req.options?.vcfEnabled === false) {
-    vcf.rootSkippedByOption++;
-    return makeResult('SKIPPED', null, null, 0, 0, 0, 0, 'option');
+  if (options?.vcfEnabled === false) {
+    stats.rootSkippedByOption++;
+    return NO_SQUARE;
   }
   if (req.stones < VCF_CONFIG.ROOT_VCF_MIN_STONES) {
-    vcf.rootSkippedEarlyGame++;
-    return makeResult('SKIPPED', null, null, 0, 0, 0, 0, 'early-game');
+    stats.rootSkippedEarlyGame++;
+    return NO_SQUARE;
   }
   if (req.maxDepth < VCF_CONFIG.ROOT_VCF_MIN_MAX_DEPTH) {
-    vcf.rootSkippedLowDepth++;
-    return makeResult('SKIPPED', null, null, 0, 0, 0, 0, 'low-depth');
+    stats.rootSkippedLowDepth++;
+    return NO_SQUARE;
   }
   if (
-    req.timeLimitMs !== null &&
-    req.timeLimitMs < VCF_CONFIG.ROOT_VCF_MIN_TIME_LIMIT_MS
+    timeLimitMs !== null &&
+    timeLimitMs < VCF_CONFIG.ROOT_VCF_MIN_TIME_LIMIT_MS
   ) {
-    vcf.rootSkippedLowTime++;
-    return makeResult('SKIPPED', null, null, 0, 0, 0, 0, 'low-time');
+    stats.rootSkippedLowTime++;
+    return NO_SQUARE;
   }
 
-  const budgetMs = resolveRootBudgetMs(req.options, req.timeLimitMs);
-  const nodeLimit = resolveRootNodeLimit(req.options);
-
+  const budgetMs = resolveRootBudgetMs(options, timeLimitMs);
+  const nodeLimit = resolveRootNodeLimit(options);
   if (budgetMs <= 0 || nodeLimit <= 0) {
-    vcf.rootSkippedByOption++;
-    return makeResult(
-      'SKIPPED',
-      null,
-      null,
-      0,
-      0,
-      budgetMs,
-      nodeLimit,
-      'budget'
-    );
+    stats.rootSkippedByOption++;
+    return NO_SQUARE;
   }
 
-  vcf.rootBudgetMs = budgetMs;
+  const start = performance.now();
+  const ctx: VcfContext = {
+    board: req.board,
+    attacker: req.side,
+    rootForbidden: req.rootForbidden,
+    ruleEnabled: req.ruleEnabled,
+    deadline: start + budgetMs,
+    nodeLimit,
+    rootMove: NO_SQUARE,
+    stats,
+  };
+  const outcome = searchAttacker(ctx, 0);
 
-  // ------------------------------------------------------------
-  // VCF 探索本体
-  // ------------------------------------------------------------
-  try {
-    const lineCache =
-      AI_FEATURES.ENABLE_LINE_CACHE && VCF_FEATURES.VCF_USE_LINE_CACHE
-        ? createLineCache(req.board)
-        : null;
+  stats.rootBudgetMs = budgetMs;
+  stats.rootTimeMs = performance.now() - start;
+  if (outcome === 'WIN') stats.rootFound++;
+  else if (outcome === 'ABORTED') stats.rootAborted++;
+  else stats.rootFail++;
 
-    // apply / undo 用の一時統計。
-    // VCF 固有統計は req 側の stats に記録し、通常探索統計を汚さない。
-    const ephemeralStats = createSearchStats(
-      req.mover,
-      'fixed',
-      0,
-      null,
-      null
-    );
-
-    const state: SearchStateContainers = {
-      board: req.board,
-      lineCache,
-      candidateSet: null,
-      forbiddenMoves: req.forbiddenMoves,
-      stats: ephemeralStats,
-    };
-
-    const initialHash = calculateInitialHash(req.board);
-
-    const ctx: VcfContext = {
-      state,
-      mover: req.mover,
-      opponent: opponentOf(req.mover),
-      ruleEnabled: req.ruleEnabled,
-      rootForbiddenMoves: req.forbiddenMoves,
-      budgetMs,
-      nodeLimit,
-      maxPly: VCF_CONFIG.ROOT_VCF_MAX_PLY,
-      startTime: start,
-      nodes: 0,
-      maxPlyReached: 0,
-      forbiddenCache: new Map<bigint, boolean>(),
-      stats,
-    };
-
-    const result = searchAttacker(ctx, 0, initialHash);
-
-    if (DIAGNOSTICS_DEBUG_FLAGS.ENABLE_VCF_STATE_AUDIT) {
-      const afterStones = countStones(req.board);
-      if (afterStones !== req.stones) {
-        console.warn(
-          `[VCF] state audit failed: before=${req.stones}, after=${afterStones}`
-        );
-      }
-    }
-
-    if (result.outcome === 'WIN') {
-      if (!result.move) {
-        vcf.rootFail++;
-        return makeResult(
-          'FAIL',
-          null,
-          null,
-          ctx.nodes,
-          ctx.maxPlyReached,
-          budgetMs,
-          nodeLimit,
-          'no-root-move'
-        );
-      }
-      vcf.rootFound++;
-      return makeResult(
-        'WIN',
-        result.move,
-        result.plyToWin,
-        ctx.nodes,
-        ctx.maxPlyReached,
-        budgetMs,
-        nodeLimit,
-        result.winKind ?? 'forced'
-      );
-    }
-
-    if (result.outcome === 'ABORTED') {
-      vcf.rootAborted++;
-      return makeResult(
-        'ABORTED',
-        null,
-        null,
-        ctx.nodes,
-        ctx.maxPlyReached,
-        budgetMs,
-        nodeLimit,
-        'budget-or-node-limit'
-      );
-    }
-
-    vcf.rootFail++;
-    return makeResult(
-      'FAIL',
-      null,
-      null,
-      ctx.nodes,
-      ctx.maxPlyReached,
-      budgetMs,
-      nodeLimit,
-      'no-vcf'
-    );
-  } catch (err) {
-    vcf.rootError++;
-    const message = err instanceof Error ? err.message : String(err);
-
-    if (DIAGNOSTICS_DEBUG_FLAGS.ENABLE_VCF_VERBOSE_LOG) {
-      console.error('[VCF] root exception:', err);
-    }
-
-    return makeResult(
-      'ERROR',
-      null,
-      null,
-      stats.vcf.rootNodes,
-      stats.vcf.rootMaxPlyReached,
-      budgetMs,
-      nodeLimit,
-      message
+  if (DIAGNOSTICS_DEBUG_FLAGS.ENABLE_VCF_VERBOSE_LOG) {
+    const { row, col } = toPosition(ctx.rootMove);
+    const moveText = ctx.rootMove === NO_SQUARE ? 'none' : `(${row},${col})`;
+    console.log(
+      `[VCF] root ${outcome} ` +
+        `move=${moveText} ` +
+        `nodes=${stats.rootNodes} ` +
+        `plyReached=${stats.rootMaxPlyReached} ` +
+        `time=${stats.rootTimeMs.toFixed(1)}ms ` +
+        `budget=${Math.round(budgetMs)}ms ` +
+        `nodeLimit=${nodeLimit}`
     );
   }
+  return ctx.rootMove;
 };

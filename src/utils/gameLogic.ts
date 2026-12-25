@@ -75,7 +75,7 @@ const countStonesInDirection = (
 // ============================================================
 
 /** ラインパターンの長さ（-5 〜 +5 の 11 セル） */
-const LINE_PATTERN_LENGTH = 11;
+export const LINE_PATTERN_LENGTH = 11;
 
 /**
  * 指定方向 (dRow, dCol) の pos を中心とする 11 セルのラインパターンを
@@ -118,7 +118,7 @@ const fillLinePattern = (
  * ライン配列を直接変更し、判定後に元に戻す in-place 方式で動作する。
  * 配列コピーを伴わないため、短命オブジェクトの生成が発生しない。
  */
-const countFoursInLine = (
+export const countFoursInLine = (
   line: (Player | null | undefined)[],
   player: Player
 ): number => {
@@ -144,7 +144,7 @@ const countFoursInLine = (
  * ライン配列を直接変更し、判定後に元に戻す in-place 方式で動作する。
  * 配列コピーを伴わないため、短命オブジェクトの生成が発生しない。
  */
-const countOpenThreesInLine = (
+export const countOpenThreesInLine = (
   line: (Player | null | undefined)[],
   player: Player
 ): number => {

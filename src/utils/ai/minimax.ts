@@ -1,243 +1,102 @@
 // src/utils/ai/minimax.ts
-// ミニマックス探索エンジン。
+// αβ探索エンジン。
 //
 // 責務:
-//   - SearchContext による探索状態の一元管理
-//   - αβ枝刈り付きミニマックス再帰
-//   - TT / PVS / LMR / Countermove / LineCache 連携
+//   - αβ枝刈り付きの再帰探索（negamax）
+//   - 置換表 / PVS / LMR / 着手順の手がかりの連携
 //   - 公開 API（findBestMove）
 //
 // 注意:
 //   - 候補手生成は candidateGenerator.ts、葉評価は boardEvaluator.ts に委譲する。
-//   - 評価値・探索挙動・API は変更しない。
+//   - スコアは常に、その局面で次に打つ側から見た値で扱う。
 
-import type { BoardState, Position, Player } from '@/types/game';
-import type {
-  KillerTable,
-  HistoryTable,
-  TTFlag,
-  CountermoveTable,
-  OrderedCandidate,
-  LineCacheState,
-  CandidateSetState,
-  SearchStats,
-} from '@/types/ai';
-import { BOARD_SIZE, checkWin } from '@/utils/gameLogic';
+import type { SearchStats } from '@/types/ai';
+import { BOARD_SIZE } from '@/utils/gameLogic';
 import {
-  AI_CONFIG,
   AI_SCORES,
-  AI_FEATURES,
   LMR_CONFIG,
   PVS_CONFIG,
-  SEARCH_TUNING_FEATURES,
+  ROOT_FORCED_EXTRA_CAPACITY,
   SEARCH_TUNING_CONFIG,
+  SEARCH_TUNING_FEATURES,
 } from './constants';
-import { TIMING_DIAGNOSTICS_CONFIG } from './diagnosticsFlags';
-import { opponentOf, checkWinWithLineCache } from './evaluator';
 import { evaluateBoard } from './boardEvaluator';
 import {
-  CRITICAL_SCORE_THRESHOLD,
-  createKillerTable,
-  createHistoryTable,
-  createCountermoveTable,
-  createCandidateSet,
-  storeKiller,
-  storeHistory,
-  storeCountermove,
-  generateOrderedCandidates,
+  MOVE_CRITICAL,
+  MOVE_REDUCIBLE,
+  MoveHistory,
+  generateMoves,
+  moveSquare,
 } from './candidateGenerator';
-import { TranspositionTable } from './transpositionTable';
-import { calculateInitialHash } from './zobrist';
-import { createLineCache } from './lineCache';
+import { findForcedSquares } from './forcedMoveGenerator';
+import { LEAF_CACHE_MISS, type LeafCache } from './leafCache';
+import { runQuiescenceAtLeaf, type QSearchController } from './quiescence';
+import type { SearchBoard } from './searchBoard';
+import { shouldLogVerboseSearch } from './searchStats';
+import { NO_SQUARE, opponentSide, toPosition, type Side } from './square';
 import {
-  createSearchStats,
-  shouldLogVerboseSearch,
-  recordCandidateSetSize,
-} from './searchStats';
-import {
-  createStaticEvalCache,
-  type StaticEvalCache,
-} from './staticEvalCache';
-import {
-  applySearchMove,
-  undoSearchMove,
-} from './searchState';
-import type { DynamicForbiddenController } from './dynamicForbidden';
-import {
-  runQuiescenceAtLeaf,
-  type QSearchController,
-} from './quiescence';
+  TT_EXACT,
+  TT_LOWERBOUND,
+  TT_MISS,
+  TT_UPPERBOUND,
+  type TranspositionTable,
+  type TTFlag,
+} from './transpositionTable';
 
 // ============================================================
-// 探索コンテキスト
+// 探索の状態
 // ============================================================
 
 /**
- * 探索木の内部で使う、禁じ手なしのマスク。
- *
- * root の禁じ手は着手が進むと変わり、相手にとっては禁じ手でもないため、
- * 内部ノードには引き継がず、黒の手番ごとに DynamicForbiddenController で判定する。
+ * 1 回の思考（calculateNextMove）を通して共有する状態。
  */
-const NO_FORBIDDEN_MOVES: boolean[][] = Array.from({ length: BOARD_SIZE }, () =>
-  new Array<boolean>(BOARD_SIZE).fill(false)
-);
-
-/**
- * 探索木全体で共有する状態。
- * board / cache / table / 統計 / 時間制約を一元管理する。
- */
-interface SearchContext {
-  /**
-   * 探索対象盤面。
-   * applySearchMove / undoSearchMove が直接更新する。
-   */
-  board: BoardState;
-  aiPlayer: Player;
-  forbiddenMoves: boolean[][];
-  killerTable: KillerTable;
-  historyTable: HistoryTable;
-  countermoveTable: CountermoveTable;
-  lineCache: LineCacheState | null;
-  candidateSet: CandidateSetState | null;
-  staticEvalCache: StaticEvalCache | null;
-  deadline: number;
-  tt: TranspositionTable;
-  aborted: boolean;
-  stats: SearchStats;
-  dynamicForbidden: DynamicForbiddenController | null;
-  /** 葉ノードでの戦術 Quiescence コントローラ */
-  qsearchController: QSearchController | null;
+export interface SearchSession {
+  readonly board: SearchBoard;
+  /** AI の手番 */
+  readonly side: Side;
+  /** 直前の手。なければ NO_SQUARE */
+  readonly lastSquare: number;
+  /** root で打てないマス（添字は square、打てないなら 1） */
+  readonly rootForbidden: Uint8Array;
+  readonly forbiddenRuleEnabled: boolean;
+  readonly tt: TranspositionTable;
+  readonly leafCache: LeafCache;
+  readonly qsearch: QSearchController | null;
+  readonly stats: SearchStats;
 }
 
-const createSearchContext = (
-  board: BoardState,
-  aiPlayer: Player,
-  deadline: number = Infinity,
-  tt: TranspositionTable,
-  stats: SearchStats,
-  sharedStaticEvalCache?: StaticEvalCache | null,
-  dynamicForbidden: DynamicForbiddenController | null = null,
-  qsearchController: QSearchController | null = null
-): SearchContext => {
-  const lineCache = AI_FEATURES.ENABLE_LINE_CACHE
-    ? createLineCache(board)
-    : null;
-  const candidateSet = AI_FEATURES.ENABLE_INCREMENTAL_CANDIDATES
-    ? createCandidateSet(board, NO_FORBIDDEN_MOVES)
-    : null;
-
-  /**
-   * sharedStaticEvalCache が渡された場合はそれを優先する。
-   * undefined の場合のみ後方互換のため内部生成する。
-   * null は明示的な cache なしとして扱う。
-   */
-  const staticEvalCache =
-    sharedStaticEvalCache !== undefined
-      ? sharedStaticEvalCache
-      : SEARCH_TUNING_FEATURES.ENABLE_STATIC_EVAL_CACHE
-        ? createStaticEvalCache({
-            aiPlayer,
-            candidateSetEnabled: candidateSet !== null,
-          })
-        : null;
-
-  const ctx: SearchContext = {
-    board,
-    aiPlayer,
-    forbiddenMoves: NO_FORBIDDEN_MOVES,
-    killerTable: createKillerTable(),
-    historyTable: createHistoryTable(),
-    countermoveTable: createCountermoveTable(),
-    lineCache,
-    candidateSet,
-    staticEvalCache,
-    deadline,
-    tt,
-    aborted: false,
-    stats,
-    dynamicForbidden,
-    qsearchController,
-  };
-
-  if (ctx.candidateSet) {
-    ctx.stats.candidateSet.used = true;
-    recordCandidateSetSize(ctx.stats, ctx.candidateSet.candidates.size);
-  }
-
-  return ctx;
-};
-
 /**
- * 時間切れ判定。
- * 一度でも時間切れを検知したら ctx.aborted = true にし、
- * 以降の探索結果が TT に保存されないようにする。
+ * 1 回の反復（findBestMove）の間だけ使う状態。
  */
+interface SearchContext {
+  readonly board: SearchBoard;
+  readonly rootSide: Side;
+  readonly forbiddenRuleEnabled: boolean;
+  readonly tt: TranspositionTable;
+  readonly leafCache: LeafCache | null;
+  readonly qsearch: QSearchController | null;
+  readonly stats: SearchStats;
+  readonly history: MoveHistory;
+  /** 残り深さごとの候補手の書き込み先 */
+  readonly moveBuffers: readonly Int32Array[];
+  readonly deadline: number;
+  /** 次に時刻を確かめるまでに読む手の数 */
+  movesUntilTimeCheck: number;
+  /** 時間切れになったか。以降の探索結果は使わない */
+  aborted: boolean;
+}
+
+/** 時刻の取得を間引く間隔（読んだ手の数） */
+const TIME_CHECK_INTERVAL = 64;
+
 const isTimeUp = (ctx: SearchContext): boolean => {
-  if (ctx.aborted) {
-    ctx.stats.time.aborted = true;
-    return true;
-  }
-  if (ctx.deadline !== Infinity && performance.now() >= ctx.deadline) {
-    ctx.aborted = true;
-    ctx.stats.time.aborted = true;
-    return true;
-  }
-  return false;
-};
-
-// ============================================================
-// 診断・キャッシュ用ヘルパー
-// ============================================================
-
-/**
- * Static Eval Cache の内部統計を SearchStats へ同期する。
- */
-const syncStaticEvalCacheStats = (ctx: SearchContext): void => {
-  const cache = ctx.staticEvalCache;
-  if (!cache) return;
-  const st = cache.stats;
-  const target = ctx.stats.staticEvalCache;
-  target.lookups = st.lookups;
-  target.hits = st.hits;
-  target.misses = st.misses;
-  target.stores = st.stores;
-  target.evictions = st.evictions;
-  target.size = st.size;
-  target.maxSize = st.maxSize;
-  target.hitRate = target.lookups > 0 ? target.hits / target.lookups : 0;
-};
-
-/**
- * checkWin を計測付きで呼び出す。
- *
- * LineCache が利用可能な場合は WIN_MASK テーブル参照による
- * 高速勝利判定を使用し、盤面の再走査を回避する。
- * LineCache がない場合は従来通り盤面走査で判定する。
- */
-const checkWinInstrumented = (
-  board: BoardState,
-  move: Position,
-  player: Player,
-  ctx: SearchContext
-): boolean => {
-  ctx.stats.diagnostics.checkWinCalls++;
-
-  if (!TIMING_DIAGNOSTICS_CONFIG.ENABLE_CHECKWIN_TIMING) {
-    if (ctx.lineCache) {
-      return checkWinWithLineCache(ctx.lineCache, move.row, move.col, player);
-    }
-    return checkWin(board, move, player);
-  }
-
-  const start = performance.now();
-  let result: boolean;
-  if (ctx.lineCache) {
-    result = checkWinWithLineCache(ctx.lineCache, move.row, move.col, player);
-  } else {
-    result = checkWin(board, move, player);
-  }
-  ctx.stats.diagnostics.checkWinTimeMs += performance.now() - start;
-  return result;
+  if (ctx.aborted) return true;
+  if (--ctx.movesUntilTimeCheck > 0) return false;
+  ctx.movesUntilTimeCheck = TIME_CHECK_INTERVAL;
+  if (performance.now() < ctx.deadline) return false;
+  ctx.aborted = true;
+  ctx.stats.time.aborted = true;
+  return true;
 };
 
 // ============================================================
@@ -245,69 +104,30 @@ const checkWinInstrumented = (
 // ============================================================
 
 /**
- * 葉ノード評価。
- *
- * 優先順:
- *   1. Quiescence が proof スコアを返した場合
- *   2. Static Eval Cache hit
- *   3. 実際の葉評価
+ * 葉ノードを side から見た値で評価する。
+ * 静止探索で勝敗を証明できればその値を、できなければ盤面の評価値を使う。
  */
-const evaluateLeaf = (
-  board: BoardState,
-  ctx: SearchContext,
-  currentHash: bigint,
-  currentPlayer: Player
-): number => {
-  if (ctx.qsearchController) {
-    const qResult = runQuiescenceAtLeaf({
-      board,
-      lineCache: ctx.lineCache,
-      forbiddenMoves: ctx.forbiddenMoves,
-      side: currentPlayer,
-      hash: currentHash,
-      controller: ctx.qsearchController,
-      stats: ctx.stats,
-    });
-    if (qResult.score !== null) {
-      return qResult.score;
-    }
+const evaluateLeaf = (ctx: SearchContext, side: Side): number => {
+  const { board, leafCache, stats } = ctx;
+  stats.nodes.leaf++;
+
+  if (leafCache !== null) {
+    const slot = leafCache.find(board.hashHigh, board.hashLow);
+    if (slot !== LEAF_CACHE_MISS) return leafCache.scoreAt(slot);
   }
 
-  if (ctx.staticEvalCache) {
-    const cached = ctx.staticEvalCache.lookup(currentHash);
-    syncStaticEvalCacheStats(ctx);
-    if (cached !== undefined) {
-      return cached;
-    }
+  let score =
+    ctx.qsearch !== null
+      ? runQuiescenceAtLeaf(board, side, ctx.qsearch)
+      : null;
+  if (score === null) {
+    stats.nodes.leafEvals++;
+    score = evaluateBoard(board, side, ctx.forbiddenRuleEnabled);
   }
 
-  ctx.stats.diagnostics.leafEvalCalls++;
-  const shouldTimeLeaf = TIMING_DIAGNOSTICS_CONFIG.ENABLE_LEAF_TIMING;
-  const start = shouldTimeLeaf ? performance.now() : 0;
-
-  if (ctx.lineCache) {
-    ctx.stats.cache.lineCacheEvalCalls++;
-  } else {
-    ctx.stats.cache.lineCacheFallbackCalls++;
+  if (leafCache !== null) {
+    leafCache.store(board.hashHigh, board.hashLow, score);
   }
-  const score = evaluateBoard(
-    board,
-    ctx.lineCache ?? createLineCache(board),
-    ctx.aiPlayer,
-    currentPlayer,
-    ctx.dynamicForbidden?.ruleEnabled ?? false,
-    ctx.candidateSet
-  );
-
-  if (shouldTimeLeaf) {
-    ctx.stats.diagnostics.leafEvalTimeMs += performance.now() - start;
-  }
-
-  if (ctx.staticEvalCache && !ctx.aborted) {
-    ctx.staticEvalCache.store(currentHash, score);
-    syncStaticEvalCacheStats(ctx);
-  }
-
   return score;
 };
 
@@ -315,538 +135,191 @@ const evaluateLeaf = (
 // LMR
 // ============================================================
 
-/**
- * LMR の削減量を返す。
- *
- * 保守性を重視し、以下には適用しない。
- * - ルートノード（ALLOW_ROOT = false の場合）
- * - 浅い深度
- * - 序盤の move index
- * - TT Move / Killer / Countermove
- * - CRITICAL / 戦術手
- */
+/** 後ろの方に並んだ静かな手について、減らす深さを返す */
 const getReduction = (
   depth: number,
   moveIndex: number,
-  flags: OrderedCandidate['flags'],
-  isRoot: boolean,
-  stats?: SearchStats
+  move: number
 ): number => {
-  if (!AI_FEATURES.ENABLE_LMR) return 0;
-  if (isRoot && !LMR_CONFIG.ALLOW_ROOT) return 0;
-  if (depth < LMR_CONFIG.MIN_DEPTH) return 0;
-  if (moveIndex < LMR_CONFIG.MIN_MOVE_INDEX) return 0;
-
-  if (stats) {
-    stats.lmr.attempted++;
-  }
-
-  if (!flags.reductionAllowed) {
-    if (stats) {
-      if (flags.isTTMove) {
-        stats.lmr.skippedTTMove++;
-      } else if (flags.isKiller) {
-        stats.lmr.skippedKiller++;
-      } else if (flags.isCountermove) {
-        stats.lmr.skippedCountermove++;
-      } else if (flags.isTactical || flags.isCritical) {
-        stats.lmr.skippedTactical++;
-      }
-    }
-    return 0;
-  }
-
   if (
-    flags.isTTMove ||
-    flags.isKiller ||
-    flags.isCountermove ||
-    flags.isCritical ||
-    flags.isTactical
+    depth < LMR_CONFIG.MIN_DEPTH ||
+    moveIndex < LMR_CONFIG.MIN_MOVE_INDEX ||
+    (move & MOVE_REDUCIBLE) === 0
   ) {
     return 0;
   }
-
-  let reduction = 1;
-  if (
-    depth >= LMR_CONFIG.DEEP_REDUCTION_DEPTH &&
+  return depth >= LMR_CONFIG.DEEP_REDUCTION_DEPTH &&
     moveIndex >= LMR_CONFIG.DEEP_REDUCTION_MOVE_INDEX
-  ) {
-    reduction = 2;
-  }
-
-  const maxPossibleReduction = Math.max(0, depth - 1);
-  return Math.min(
-    reduction,
-    LMR_CONFIG.MAX_REDUCTION,
-    maxPossibleReduction
-  );
+    ? 2
+    : 1;
 };
 
 // ============================================================
-// PVS null-window 判定ヘルパー
+// 探索本体
 // ============================================================
 
 /**
- * 内部ノードの PVS null-window 可否を返す。
- *
- * ENABLE_PVS_NULL_MODE_POLICY 有効時は quiet_only / off モードで抑制する。
- * baseline モードでは従来挙動を維持する。
+ * 次に打つ side から見た局面の値を返す。
+ * 時間切れ（ctx.aborted）になった場合の戻り値は使わない。
  */
-const resolveInternalPvsNull = (
+const negamax = (
   ctx: SearchContext,
-  moveIndex: number,
-  canNull: boolean,
-  isRoot: boolean,
-  flags: OrderedCandidate['flags']
-): boolean => {
-  const baselinePvsNull =
-    AI_FEATURES.ENABLE_PVS &&
-    moveIndex > 0 &&
-    canNull &&
-    !(isRoot && !PVS_CONFIG.ENABLE_ROOT_PVS);
-
-  if (!baselinePvsNull) return false;
-
-  if (!SEARCH_TUNING_FEATURES.ENABLE_PVS_NULL_MODE_POLICY) {
-    return true;
-  }
-
-  if (SEARCH_TUNING_CONFIG.PVS_NULL_MODE === 'off') {
-    ctx.stats.pvs.tacticalNullSkips++;
-    return false;
-  }
-
-  if (
-    SEARCH_TUNING_CONFIG.PVS_NULL_MODE === 'quiet_only' &&
-    !flags.reductionAllowed
-  ) {
-    ctx.stats.pvs.tacticalNullSkips++;
-    return false;
-  }
-
-  return true;
-};
-
-// ============================================================
-// ミニマックス探索本体
-// ============================================================
-
-/**
- * αβ枝刈り付きミニマックス探索。
- * TT / PVS / LMR / Countermove / LineCache 対応版。
- */
-const minimax = (
-  board: BoardState,
   depth: number,
-  isMaximizing: boolean,
-  currentPlayer: Player,
-  ctx: SearchContext,
+  side: Side,
   alpha: number,
   beta: number,
-  currentHash: bigint,
-  lastMove: Position | null,
-  isRoot: boolean = false
+  lastSquare: number
 ): number => {
-  // 中断済みノードの結果は信頼できない。
-  if (ctx.aborted) {
-    return 0;
+  const { board, tt, stats } = ctx;
+  stats.nodes.total++;
+
+  if (depth === 0) return evaluateLeaf(ctx, side);
+
+  const { hashHigh, hashLow } = board;
+  const slot = tt.find(hashHigh, hashLow);
+  let ttSquare = NO_SQUARE;
+  if (slot !== TT_MISS) {
+    if (tt.canCutoff(slot, depth, alpha, beta)) {
+      stats.nodes.internal++;
+      return tt.scoreAt(slot);
+    }
+    ttSquare = tt.bestMoveAt(slot);
   }
 
-  // --- 葉ノード評価 ---
-  if (depth === 0) {
-    ctx.stats.nodes.total++;
-    ctx.stats.nodes.leaf++;
-    return evaluateLeaf(board, ctx, currentHash, currentPlayer);
-  }
-
-  // --- Transposition Table Lookup ---
-  const alphaOrig = alpha;
-  const betaOrig = beta;
-  const ttScore = ctx.tt.lookup(currentHash, depth, alpha, beta);
-  if (ttScore !== null) {
-    ctx.stats.nodes.total++;
-    ctx.stats.nodes.internal++;
-    ctx.stats.nodes.ttCutoff++;
-    return ttScore;
-  }
-
-  // --- TT Best Move（Move Ordering 用） ---
-  const ttBestMove = ctx.tt.getBestMove(currentHash);
-
-  // --- 候補手生成 ---
-  const candidates = generateOrderedCandidates(
+  const moves = ctx.moveBuffers[depth];
+  const moveCount = generateMoves(
     board,
-    currentPlayer,
-    ctx.forbiddenMoves,
-    ctx.killerTable,
-    ctx.historyTable,
-    ctx.countermoveTable,
+    side,
+    ctx.history,
+    ctx.forbiddenRuleEnabled,
     depth,
-    lastMove,
-    ttBestMove,
-    isRoot,
-    ctx.lineCache,
-    ctx.candidateSet,
-    ctx.stats,
-    currentHash,
-    ctx.dynamicForbidden
+    lastSquare,
+    ttSquare,
+    moves
   );
+  stats.candidates.genCalls++;
+  stats.candidates.selectedTotal += moveCount;
 
-  // 候補なし（盤面満杯等）は葉評価へフォールバック。
-  if (candidates.length === 0) {
-    ctx.stats.nodes.total++;
-    ctx.stats.nodes.leaf++;
-    return evaluateLeaf(board, ctx, currentHash, currentPlayer);
+  // 打てる手がない（盤面満杯など）場合は、葉として評価する。
+  if (moveCount === 0) return evaluateLeaf(ctx, side);
+
+  stats.nodes.internal++;
+
+  // 五を作れる手があるときは、それだけが候補になる。
+  if (board.isWinningMove(moveSquare(moves[0]), side)) {
+    if (side === ctx.rootSide) stats.nodes.immediateWin++;
+    else stats.nodes.immediateLoss++;
+    return AI_SCORES.WIN;
   }
 
-  ctx.stats.nodes.total++;
-  ctx.stats.nodes.internal++;
+  const opponent = opponentSide(side);
+  const alphaOrig = alpha;
+  let bestScore = -Infinity;
+  let bestSquare = NO_SQUARE;
+  let storeDepth = depth;
 
-  let bestMove: Position | null = null;
+  for (let i = 0; i < moveCount; i++) {
+    if (isTimeUp(ctx)) return bestScore;
 
-  if (isMaximizing) {
-    let maxScore = -Infinity;
-    let ttStoreDepth = depth;
+    const move = moves[i];
+    const square = moveSquare(move);
+    board.place(square, side);
 
-    for (let moveIndex = 0; moveIndex < candidates.length; moveIndex++) {
-      if (isTimeUp(ctx)) break;
+    // 幅のない窓は、alpha が有限でないと作れない。
+    const canNarrow = i > 0 && alpha !== -Infinity;
+    let score: number;
+    if (canNarrow) {
+      const reduction = getReduction(depth, i, move);
+      if (reduction > 0) stats.lmr.reduced++;
+      stats.pvs.nullSearches++;
 
-      const { pos, score: moveScore, flags } = candidates[moveIndex];
-      const { row, col } = pos;
-      const currentMove: Position = { row, col };
-
-      const { undo: moveUndo, nextHash } = applySearchMove(
+      score = -negamax(
         ctx,
-        currentHash,
-        currentMove,
-        currentPlayer
+        depth - 1 - reduction,
+        opponent,
+        -(alpha + 1),
+        -alpha,
+        square
       );
-
-      // 即時勝利検出
-      if (checkWinInstrumented(board, currentMove, ctx.aiPlayer, ctx)) {
-        undoSearchMove(ctx, moveUndo);
-        ctx.stats.nodes.immediateWin++;
-        return AI_SCORES.WIN;
+      if (score > alpha && !ctx.aborted) {
+        // 予想より良い手だったため、本来の深さと窓で読み直す。
+        stats.pvs.fullResearches++;
+        if (reduction > 0) stats.lmr.researches++;
+        score = -negamax(ctx, depth - 1, opponent, -beta, -alpha, square);
+      } else if (reduction > 0) {
+        // 浅い読みで退けた手があるため、結果の深さを控えめに記録する。
+        storeDepth = Math.min(storeDepth, depth - reduction);
       }
-
-      let reduction = getReduction(depth, moveIndex, flags, isRoot, ctx.stats);
-
-      // null-window 探索は alpha が有限でないと安全に使えない。
-      const canNull = Number.isFinite(alpha);
-      if (reduction > 0 && !canNull) {
-        reduction = 0;
-      }
-
-      if (reduction > 0) {
-        ctx.stats.lmr.reduced++;
-        ctx.stats.lmr.reductionTotal += reduction;
-      }
-
-      const usePvsNull = resolveInternalPvsNull(
-        ctx,
-        moveIndex,
-        canNull,
-        isRoot,
-        flags
-      );
-
-      let score: number;
-
-      if (usePvsNull || reduction > 0) {
-        const childDepth = Math.max(0, depth - 1 - reduction);
-        const nullBeta = alpha + 1;
-
-        if (usePvsNull) {
-          ctx.stats.pvs.nullSearches++;
-          if (flags.reductionAllowed) {
-            ctx.stats.pvs.quietNullSearches++;
-          }
-        }
-
-        // 削減 or PVS null-window 探索
-        score = minimax(
-          board,
-          childDepth,
-          false,
-          opponentOf(currentPlayer),
-          ctx,
-          alpha,
-          nullBeta,
-          nextHash,
-          currentMove,
-          false
-        );
-        if (ctx.aborted) {
-          undoSearchMove(ctx, moveUndo);
-          return score;
-        }
-
-        // fail-high: 通常深度・通常ウィンドウで再探索
-        if (score > alpha) {
-          if (usePvsNull) {
-            ctx.stats.pvs.failHighResearches++;
-            ctx.stats.pvs.fullResearches++;
-          }
-          if (reduction > 0) {
-            ctx.stats.lmr.researches++;
-          }
-          score = minimax(
-            board,
-            depth - 1,
-            false,
-            opponentOf(currentPlayer),
-            ctx,
-            alpha,
-            beta,
-            nextHash,
-            currentMove,
-            false
-          );
-          if (ctx.aborted) {
-            undoSearchMove(ctx, moveUndo);
-            return score;
-          }
-        } else if (reduction > 0) {
-          // 削減探索の fail-low は信用度を下げ、TT store depth を保守化する。
-          ttStoreDepth = Math.min(ttStoreDepth, depth - reduction);
-        }
-      } else {
-        // full-window 通常探索
-        score = minimax(
-          board,
-          depth - 1,
-          false,
-          opponentOf(currentPlayer),
-          ctx,
-          alpha,
-          beta,
-          nextHash,
-          currentMove,
-          false
-        );
-        if (ctx.aborted) {
-          undoSearchMove(ctx, moveUndo);
-          return score;
-        }
-      }
-
-      undoSearchMove(ctx, moveUndo);
-
-      if (score > maxScore) {
-        maxScore = score;
-        bestMove = currentMove;
-      }
-      if (score > alpha) alpha = score;
-
-      // βカットオフ: CRITICAL 未満の手のみ killer / history / countermove へ記録
-      if (beta <= alpha) {
-        if (moveScore < CRITICAL_SCORE_THRESHOLD) {
-          storeKiller(ctx.killerTable, depth, currentMove);
-          ctx.stats.ordering.killerStores++;
-          storeHistory(ctx.historyTable, currentPlayer, depth, currentMove);
-          ctx.stats.ordering.historyStores++;
-          if (AI_FEATURES.ENABLE_COUNTERMOVE && lastMove) {
-            storeCountermove(
-              ctx.countermoveTable,
-              currentPlayer,
-              lastMove,
-              currentMove
-            );
-            ctx.stats.ordering.countermoveStores++;
-          }
-        }
-        bestMove = currentMove;
-        break;
-      }
+    } else {
+      score = -negamax(ctx, depth - 1, opponent, -beta, -alpha, square);
     }
 
-    // 時間切れで中断した結果は TT に保存しない。
-    if (ctx.aborted) {
-      return maxScore;
+    board.undo(square, side);
+    if (ctx.aborted) return bestScore;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestSquare = square;
     }
+    if (score > alpha) alpha = score;
 
-    // --- Transposition Table Store ---
-    let flag: TTFlag = 'EXACT';
-    if (maxScore <= alphaOrig) {
-      flag = 'UPPERBOUND';
-    } else if (maxScore >= betaOrig) {
-      flag = 'LOWERBOUND';
+    if (alpha >= beta) {
+      if ((move & MOVE_CRITICAL) === 0) {
+        ctx.history.recordCutoff(side, depth, square, lastSquare);
+      }
+      bestSquare = square;
+      break;
     }
-    ctx.tt.store(currentHash, ttStoreDepth, maxScore, flag, bestMove);
-
-    return maxScore;
-  } else {
-    let minScore = Infinity;
-    let ttStoreDepth = depth;
-
-    for (let moveIndex = 0; moveIndex < candidates.length; moveIndex++) {
-      if (isTimeUp(ctx)) break;
-
-      const { pos, score: moveScore, flags } = candidates[moveIndex];
-      const { row, col } = pos;
-      const currentMove: Position = { row, col };
-
-      const { undo: moveUndo, nextHash } = applySearchMove(
-        ctx,
-        currentHash,
-        currentMove,
-        currentPlayer
-      );
-
-      // 即時勝利検出（相手視点）
-      if (checkWinInstrumented(board, currentMove, currentPlayer, ctx)) {
-        undoSearchMove(ctx, moveUndo);
-        ctx.stats.nodes.immediateLoss++;
-        return -AI_SCORES.WIN;
-      }
-
-      let reduction = getReduction(depth, moveIndex, flags, isRoot, ctx.stats);
-
-      // null-window 探索は beta が有限でないと安全に使えない。
-      const canNull = Number.isFinite(beta);
-      if (reduction > 0 && !canNull) {
-        reduction = 0;
-      }
-
-      if (reduction > 0) {
-        ctx.stats.lmr.reduced++;
-        ctx.stats.lmr.reductionTotal += reduction;
-      }
-
-      const usePvsNull = resolveInternalPvsNull(
-        ctx,
-        moveIndex,
-        canNull,
-        isRoot,
-        flags
-      );
-
-      let score: number;
-
-      if (usePvsNull || reduction > 0) {
-        const childDepth = Math.max(0, depth - 1 - reduction);
-        const nullAlpha = beta - 1;
-
-        if (usePvsNull) {
-          ctx.stats.pvs.nullSearches++;
-          if (flags.reductionAllowed) {
-            ctx.stats.pvs.quietNullSearches++;
-          }
-        }
-
-        // 削減 or PVS null-window 探索
-        score = minimax(
-          board,
-          childDepth,
-          true,
-          opponentOf(currentPlayer),
-          ctx,
-          nullAlpha,
-          beta,
-          nextHash,
-          currentMove,
-          false
-        );
-        if (ctx.aborted) {
-          undoSearchMove(ctx, moveUndo);
-          return score;
-        }
-
-        // fail-low: 通常深度・通常ウィンドウで再探索
-        if (score < beta) {
-          if (usePvsNull) {
-            ctx.stats.pvs.failLowResearches++;
-            ctx.stats.pvs.fullResearches++;
-          }
-          if (reduction > 0) {
-            ctx.stats.lmr.researches++;
-          }
-          score = minimax(
-            board,
-            depth - 1,
-            true,
-            opponentOf(currentPlayer),
-            ctx,
-            alpha,
-            beta,
-            nextHash,
-            currentMove,
-            false
-          );
-          if (ctx.aborted) {
-            undoSearchMove(ctx, moveUndo);
-            return score;
-          }
-        } else if (reduction > 0) {
-          // 削減探索の fail-high は信用度を下げ、TT store depth を保守化する。
-          ttStoreDepth = Math.min(ttStoreDepth, depth - reduction);
-        }
-      } else {
-        // full-window 通常探索
-        score = minimax(
-          board,
-          depth - 1,
-          true,
-          opponentOf(currentPlayer),
-          ctx,
-          alpha,
-          beta,
-          nextHash,
-          currentMove,
-          false
-        );
-        if (ctx.aborted) {
-          undoSearchMove(ctx, moveUndo);
-          return score;
-        }
-      }
-
-      undoSearchMove(ctx, moveUndo);
-
-      if (score < minScore) {
-        minScore = score;
-        bestMove = currentMove;
-      }
-      if (score < beta) beta = score;
-
-      // αカットオフ: CRITICAL 未満の手のみ killer / history / countermove へ記録
-      if (beta <= alpha) {
-        if (moveScore < CRITICAL_SCORE_THRESHOLD) {
-          storeKiller(ctx.killerTable, depth, currentMove);
-          ctx.stats.ordering.killerStores++;
-          storeHistory(ctx.historyTable, currentPlayer, depth, currentMove);
-          ctx.stats.ordering.historyStores++;
-          if (AI_FEATURES.ENABLE_COUNTERMOVE && lastMove) {
-            storeCountermove(
-              ctx.countermoveTable,
-              currentPlayer,
-              lastMove,
-              currentMove
-            );
-            ctx.stats.ordering.countermoveStores++;
-          }
-        }
-        bestMove = currentMove;
-        break;
-      }
-    }
-
-    // 時間切れで中断した結果は TT に保存しない。
-    if (ctx.aborted) {
-      return minScore;
-    }
-
-    // --- Transposition Table Store ---
-    let flag: TTFlag = 'EXACT';
-    if (minScore <= alphaOrig) {
-      flag = 'UPPERBOUND';
-    } else if (minScore >= betaOrig) {
-      flag = 'LOWERBOUND';
-    }
-    ctx.tt.store(currentHash, ttStoreDepth, minScore, flag, bestMove);
-
-    return minScore;
   }
+
+  let flag: TTFlag = TT_EXACT;
+  if (bestScore <= alphaOrig) flag = TT_UPPERBOUND;
+  else if (bestScore >= beta) flag = TT_LOWERBOUND;
+  tt.store(hashHigh, hashLow, storeDepth, bestScore, flag, bestSquare);
+
+  return bestScore;
+};
+
+// ============================================================
+// root の候補手
+// ============================================================
+
+/** root の候補手を生成し、絞り込みで外れた必須の手を補う */
+const generateRootMoves = (
+  session: SearchSession,
+  history: MoveHistory,
+  depth: number,
+  ttSquare: number
+): number[] => {
+  const { board, side, forbiddenRuleEnabled, rootForbidden, stats } = session;
+  const buffer = new Int32Array(BOARD_SIZE * BOARD_SIZE);
+  const count = generateMoves(
+    board,
+    side,
+    history,
+    forbiddenRuleEnabled,
+    depth,
+    session.lastSquare,
+    ttSquare,
+    buffer,
+    rootForbidden
+  );
+  const squares = Array.from(buffer.subarray(0, count), moveSquare);
+
+  const missing = findForcedSquares(
+    board,
+    side,
+    forbiddenRuleEnabled,
+    rootForbidden
+  ).filter((square) => !squares.includes(square));
+  const added = missing.slice(0, ROOT_FORCED_EXTRA_CAPACITY);
+  squares.push(...added);
+
+  stats.candidates.genCalls++;
+  stats.candidates.selectedTotal += squares.length;
+  stats.candidates.rootForcedMissing += missing.length;
+  stats.candidates.rootForcedIncluded += added.length;
+  return squares;
 };
 
 // ============================================================
@@ -854,263 +327,133 @@ const minimax = (
 // ============================================================
 
 export interface FindBestMoveResult {
-  /** 最善手。候補なし・時間切れ未完了の場合は null */
-  move: Position | null;
-  /** 探索スコア（aiPlayer 視点）。時間切れ未完了の場合は -Infinity */
+  /** 最善手のマス。候補なし・時間切れの場合は NO_SQUARE */
+  square: number;
+  /** AI から見たスコア。候補なし・時間切れの場合は -Infinity */
   score: number;
 }
 
+const NO_RESULT: FindBestMoveResult = { square: NO_SQUARE, score: -Infinity };
+
+const formatSquare = (square: number): string => {
+  const { row, col } = toPosition(square);
+  return `(${row}, ${col})`;
+};
+
 /**
- * ミニマックス探索で最善手を求めて返す。
- *
- * TT / PVS / LMR / Countermove / LineCache 対応版。
- * sharedStaticEvalCache / dynamicForbidden / qsearchController は
- * calculateNextMove 単位で共有されるものを任意で受け取る。
+ * 指定した深さまで読み、最善手を返す。
+ * deadline までに全候補を読み切れなければ、この深さの結果は返さない。
  */
 export const findBestMove = (
-  board: BoardState,
-  forbiddenMoves: boolean[][],
-  aiPlayer: Player,
-  depth: number = AI_CONFIG.MINIMAX_DEPTH,
-  deadline: number = Infinity,
-  tt: TranspositionTable,
-  initialAlpha: number = -Infinity,
-  initialBeta: number = Infinity,
-  lastMove: Position | null = null,
-  stats?: SearchStats,
-  sharedStaticEvalCache?: StaticEvalCache | null,
-  dynamicForbidden: DynamicForbiddenController | null = null,
-  qsearchController?: QSearchController | null
+  session: SearchSession,
+  depth: number,
+  deadline: number,
+  alphaOrig: number,
+  beta: number
 ): FindBestMoveResult => {
-  const searchStats =
-    stats ?? createSearchStats(aiPlayer, 'fixed', depth, null, lastMove);
+  const { board, side, tt, stats } = session;
+  const usesQSearch =
+    session.qsearch !== null && depth >= session.qsearch.minRootDepth;
 
-  // 現在の depth が浅い場合は qsearch を使わない。
-  const effectiveQSearch =
-    qsearchController && depth >= qsearchController.minRootDepth
-      ? qsearchController
-      : null;
-
-  const ctx = createSearchContext(
+  const ctx: SearchContext = {
     board,
-    aiPlayer,
-    deadline,
+    rootSide: side,
+    forbiddenRuleEnabled: session.forbiddenRuleEnabled,
     tt,
-    searchStats,
-    sharedStaticEvalCache,
-    dynamicForbidden,
-    effectiveQSearch
+    // 静止探索を使わない浅い反復の評価値を、深い反復へ持ち越さない。
+    leafCache:
+      session.qsearch === null || usesQSearch ? session.leafCache : null,
+    qsearch: usesQSearch ? session.qsearch : null,
+    stats,
+    history: new MoveHistory(depth),
+    moveBuffers: Array.from(
+      { length: depth },
+      () => new Int32Array(BOARD_SIZE * BOARD_SIZE)
+    ),
+    deadline,
+    movesUntilTimeCheck: 0,
+    aborted: false,
+  };
+  const { hashHigh, hashLow } = board;
+  const slot = tt.find(hashHigh, hashLow);
+  const squares = generateRootMoves(
+    session,
+    ctx.history,
+    depth,
+    slot === TT_MISS ? NO_SQUARE : tt.bestMoveAt(slot)
   );
+
+  stats.nodes.total++;
+  if (squares.length === 0) {
+    stats.nodes.leaf++;
+    return NO_RESULT;
+  }
+  stats.nodes.internal++;
 
   const verboseLog = shouldLogVerboseSearch();
-
-  // 初期盤面ハッシュを計算（思考開始時に1回のみ）
-  const initialHash = calculateInitialHash(board);
-
-  // TT Best Move を取得（ルートノードの Move Ordering 用）
-  const ttBestMove = ctx.tt.getBestMove(initialHash);
-
-  const candidates = generateOrderedCandidates(
-    board,
-    aiPlayer,
-    forbiddenMoves,
-    ctx.killerTable,
-    ctx.historyTable,
-    ctx.countermoveTable,
-    depth,
-    lastMove,
-    ttBestMove,
-    true,
-    ctx.lineCache,
-    ctx.candidateSet,
-    ctx.stats,
-    initialHash,
-    ctx.dynamicForbidden
-  );
-
-  if (candidates.length === 0) {
-    ctx.stats.nodes.total++;
-    ctx.stats.nodes.leaf++;
-    return { move: null, score: -Infinity };
-  }
-
-  ctx.stats.nodes.total++;
-  ctx.stats.nodes.internal++;
-
-  let bestPos: Position = candidates[0].pos;
-  let bestScore = -Infinity;
-
-  // 最終的な TT flag 判定のため、original window を保持する。
-  const alphaOrig = initialAlpha;
-  const betaOrig = initialBeta;
-  let alpha = initialAlpha;
-  const beta = initialBeta;
-
   if (verboseLog) {
     console.log(
-      `[Minimax] depth=${depth}, candidates=${candidates.length}, player=${aiPlayer}, ` +
-        `window=[${alpha}, ${beta}], ttSize=${tt.size}`
+      `[Minimax] depth=${depth}, candidates=${squares.length}, side=${side}, ` +
+        `window=[${alphaOrig}, ${beta}], ttSize=${tt.stats.size}`
     );
   }
 
-  const rootPvsAllowed =
+  if (board.isWinningMove(squares[0], side)) {
+    stats.nodes.immediateWin++;
+    return { square: squares[0], score: AI_SCORES.WIN };
+  }
+
+  const usesRootPvs =
     PVS_CONFIG.ENABLE_ROOT_PVS ||
     (SEARCH_TUNING_FEATURES.ENABLE_CONDITIONAL_ROOT_PVS &&
       depth >= SEARCH_TUNING_CONFIG.ROOT_PVS_MIN_DEPTH);
+  const opponent = opponentSide(side);
+  let alpha = alphaOrig;
+  let bestSquare = squares[0];
+  let bestScore = -Infinity;
 
-  for (let moveIndex = 0; moveIndex < candidates.length; moveIndex++) {
-    // 時間切れ: ルート候補を全て評価しきれていないため、この深さの結果は不採用。
-    if (isTimeUp(ctx)) {
+  for (let i = 0; i < squares.length; i++) {
+    const square = squares[i];
+    let score = Infinity;
+    if (!isTimeUp(ctx)) {
+      board.place(square, side);
+      if (usesRootPvs && i > 0 && alpha !== -Infinity) {
+        stats.pvs.nullSearches++;
+        score = -negamax(ctx, depth - 1, opponent, -(alpha + 1), -alpha, square);
+        if (score > alpha && !ctx.aborted) {
+          stats.pvs.fullResearches++;
+          score = -negamax(ctx, depth - 1, opponent, -beta, -alpha, square);
+        }
+      } else {
+        score = -negamax(ctx, depth - 1, opponent, -beta, -alpha, square);
+      }
+      board.undo(square, side);
+    }
+
+    if (ctx.aborted) {
       if (verboseLog) {
         console.log(`[Minimax] depth=${depth} timed out before completion`);
       }
-      return { move: null, score: -Infinity };
+      return NO_RESULT;
     }
-
-    const { pos } = candidates[moveIndex];
-    const { row, col } = pos;
-    const currentMove: Position = { row, col };
-
-    const { undo: moveUndo, nextHash } = applySearchMove(
-      ctx,
-      initialHash,
-      currentMove,
-      aiPlayer
-    );
-
-    // ルートノード即時勝利（1手詰め検出）
-    if (checkWinInstrumented(board, currentMove, aiPlayer, ctx)) {
-      undoSearchMove(ctx, moveUndo);
-      ctx.stats.nodes.immediateWin++;
-      if (verboseLog) {
-        console.log(`[Minimax] Immediate Win at (${row}, ${col})`);
-      }
-      return { move: currentMove, score: AI_SCORES.WIN };
-    }
-
-    let score: number;
-
-    const useRootPvsNull =
-      AI_FEATURES.ENABLE_PVS &&
-      rootPvsAllowed &&
-      moveIndex > 0 &&
-      Number.isFinite(alpha);
-
-    if (useRootPvsNull) {
-      const nullBeta = alpha + 1;
-      ctx.stats.pvs.rootNullSearches++;
-      ctx.stats.pvs.nullSearches++;
-
-      score = minimax(
-        board,
-        depth - 1,
-        false,
-        opponentOf(aiPlayer),
-        ctx,
-        alpha,
-        nullBeta,
-        nextHash,
-        currentMove,
-        false
-      );
-      if (ctx.aborted) {
-        undoSearchMove(ctx, moveUndo);
-        if (verboseLog) {
-          console.log(`[Minimax] depth=${depth} aborted during child search`);
-        }
-        return { move: null, score: -Infinity };
-      }
-
-      // fail-high: full window で再探索
-      if (score > alpha) {
-        ctx.stats.pvs.failHighResearches++;
-        ctx.stats.pvs.fullResearches++;
-        ctx.stats.pvs.rootFailHighResearches++;
-
-        score = minimax(
-          board,
-          depth - 1,
-          false,
-          opponentOf(aiPlayer),
-          ctx,
-          alpha,
-          beta,
-          nextHash,
-          currentMove,
-          false
-        );
-        if (ctx.aborted) {
-          undoSearchMove(ctx, moveUndo);
-          if (verboseLog) {
-            console.log(`[Minimax] depth=${depth} aborted during child search`);
-          }
-          return { move: null, score: -Infinity };
-        }
-      }
-    } else {
-      score = minimax(
-        board,
-        depth - 1,
-        false,
-        opponentOf(aiPlayer),
-        ctx,
-        alpha,
-        beta,
-        nextHash,
-        currentMove,
-        false
-      );
-      if (ctx.aborted) {
-        undoSearchMove(ctx, moveUndo);
-        if (verboseLog) {
-          console.log(`[Minimax] depth=${depth} aborted during child search`);
-        }
-        return { move: null, score: -Infinity };
-      }
-    }
-
-    undoSearchMove(ctx, moveUndo);
 
     if (score > bestScore) {
       bestScore = score;
-      bestPos = currentMove;
+      bestSquare = square;
     }
-
-    // ルート α を更新して子ノードの枝刈り効率を高める。
     if (score > alpha) alpha = score;
-
-    // ルートで fail-high。
-    if (alpha >= beta) {
-      ctx.tt.store(initialHash, depth, bestScore, 'LOWERBOUND', bestPos);
-      if (verboseLog) {
-        console.log(
-          `[Minimax] depth=${depth} fail-high: alpha=${alpha}, beta=${beta}, ` +
-            `best=(${bestPos.row}, ${bestPos.col}), score=${bestScore}`
-        );
-      }
-      return { move: bestPos, score: bestScore };
-    }
+    if (alpha >= beta) break;
   }
 
-  // 探索完了後に aborted になっていれば保存しない。
-  if (ctx.aborted) {
-    return { move: null, score: -Infinity };
-  }
-
-  // ルートノードの結果を TT に保存。
-  let flag: TTFlag = 'EXACT';
-  if (bestScore <= alphaOrig) {
-    flag = 'UPPERBOUND';
-  } else if (bestScore >= betaOrig) {
-    flag = 'LOWERBOUND';
-  }
-  ctx.tt.store(initialHash, depth, bestScore, flag, bestPos);
+  let flag: TTFlag = TT_EXACT;
+  if (bestScore >= beta) flag = TT_LOWERBOUND;
+  else if (bestScore <= alphaOrig) flag = TT_UPPERBOUND;
+  tt.store(hashHigh, hashLow, depth, bestScore, flag, bestSquare);
 
   if (verboseLog) {
     console.log(
-      `[Minimax] best=(${bestPos.row}, ${bestPos.col}), score=${bestScore}, flag=${flag}`
+      `[Minimax] depth=${depth} best=${formatSquare(bestSquare)}, score=${bestScore}`
     );
   }
-
-  return { move: bestPos, score: bestScore };
+  return { square: bestSquare, score: bestScore };
 };
