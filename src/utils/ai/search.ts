@@ -293,7 +293,7 @@ const startSearch = (
   deadline: number,
   stats: SearchStats
 ): { vcfMove: Position } | { vcfMove: null; session: SearchSession } => {
-  const searchBoard = new SearchBoard(board);
+  const searchBoard = new SearchBoard(board, forbiddenRuleEnabled);
   const side = toSide(currentTurn);
   const rootForbidden = new Uint8Array(SQUARE_COUNT);
   for (let row = 0; row < BOARD_SIZE; row++) {

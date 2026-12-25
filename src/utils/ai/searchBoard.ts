@@ -180,7 +180,11 @@ export class SearchBoard {
   /** SEARCH_RANGE 以内にある石の数 */
   private readonly neighborCount = new Uint8Array(SQUARE_COUNT);
 
-  constructor(board: BoardState) {
+  /** 黒の禁じ手ルールが有効か */
+  private readonly forbiddenRuleEnabled: boolean;
+
+  constructor(board: BoardState, forbiddenRuleEnabled: boolean) {
+    this.forbiddenRuleEnabled = forbiddenRuleEnabled;
     const none16 = new Uint16Array(0);
     this.codes = [none16, EMPTY_BOARD_CODES.slice(), EMPTY_BOARD_CODES.slice()];
     this.patterns = [
@@ -303,15 +307,18 @@ export class SearchBoard {
   // 判定
   // ----------------------------------------------------------
 
-  /** 空マス square へ side が打つと勝ちになるかを返す */
+  /**
+   * 空マス square へ side が打つと勝ちになるかを返す。
+   * 禁じ手ルールが有効なら、黒は五と長連が同時にできる手を打てない（checkForbiddenMove と一致）。
+   */
   isWinningMove(square: number, side: Side): boolean {
     // PATTERN_INDEX.WIN の個数。黒は長連を除く必要がある。
     if ((this.patterns[side][square] & 0x7) === 0) return false;
     if (side === WHITE) return true;
-    for (let d = 0; d < 4; d++) {
-      if ((this.blackLineAt(square, d) & LINE_FIVE) !== 0) return true;
-    }
-    return false;
+    let all = 0;
+    for (let d = 0; d < 4; d++) all |= this.blackLineAt(square, d);
+    if (this.forbiddenRuleEnabled && (all & LINE_OVERLINE) !== 0) return false;
+    return (all & LINE_FIVE) !== 0;
   }
 
   /** 空マス square が黒の禁じ手になるかを返す。結果は checkForbiddenMove と一致する */
