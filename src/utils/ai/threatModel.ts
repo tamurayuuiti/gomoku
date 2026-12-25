@@ -1,141 +1,104 @@
 // src/utils/ai/threatModel.ts
-// Threat Model 用ヘルパー。
-//
-// 責務:
-//   - 仮想着手に対する勝ち判定
-//   - 仮想着手に対する禁手合法性判定
-//   - 仮想着手時のパターン集計
-//
-// 注意:
-//   - 評価関数（AI_SCORES / evaluatePosition / evaluateBoard）の意味は変更しない。
-//   - forced move list の分類に必要な戦術情報だけを提供する。
-//   - forbiddenRuleEnabled === false の場合、Black 禁手判定を一切行わない。
+// 四と五に関わるマスを探すモジュール。連続する四の読み（VCF・静止探索）で使う。
 
-import type { BoardState, Player, Position } from '@/types/game';
-import type { LineCacheState, PatternCount } from '@/types/ai';
-import { checkWin, checkForbiddenMove, DIRECTIONS } from '@/utils/gameLogic';
-import {
-  createEmptyPatternCount,
-  getLineCode,
-  PATTERN_TABLE,
-  POSITION_WEIGHT,
-} from './evaluator';
+import { PATTERN_INDEX, countInPacked } from './evaluator';
+import { EMPTY, STEPS, type SearchBoard } from './searchBoard';
+import { BLACK, NO_SQUARE, type Side } from './square';
 
-// ============================================================
-// 仮想着手ヘルパー
-// ============================================================
+/** 五または四に関わる形の個数だけを残すマスク */
+const FIVE_MASK = 0x7 << (PATTERN_INDEX.WIN * 3);
+const FOUR_MASK =
+  (0x7 << (PATTERN_INDEX.OPEN_FOUR * 3)) |
+  (0x7 << (PATTERN_INDEX.CLOSED_FOUR * 3));
 
-/**
- * board[pos] が空であることを前提に、player が pos へ着手したときの勝利を判定する。
- *
- * 一時的に board を書き換えて checkWin を呼び、直後に復元する。
- * Black の長連は checkWin 側で勝利扱いされないため、ここで別途弾かれる。
- */
-export const wouldWin = (
-  board: BoardState,
-  pos: Position,
-  player: Player
-): boolean => {
-  const { row, col } = pos;
-  if (board[row][col] !== null) return false;
-  board[row][col] = player;
-  try {
-    return checkWin(board, pos, player);
-  } finally {
-    board[row][col] = null;
+/** 勝ちになるマスの検索結果 */
+export interface WinningSquares {
+  /** 見つかった数。2 以上は防ぎきれないため、2 で数えるのをやめる */
+  count: number;
+  /** 見つかったマスの 1 つ。なければ NO_SQUARE */
+  square: number;
+}
+
+/** side が打つと勝ちになるマスを、盤面全体から探す */
+export const findWinningSquares = (
+  board: SearchBoard,
+  side: Side
+): WinningSquares => {
+  const { cells, candidates, candidateCount } = board;
+  const patterns = board.patterns[side];
+  let count = 0;
+  let found = NO_SQUARE;
+  for (let i = 0; i < candidateCount && count < 2; i++) {
+    const square = candidates[i];
+    if ((patterns[square] & FIVE_MASK) === 0) continue;
+    if (cells[square] !== EMPTY || !board.isWinningMove(square, side)) continue;
+    found = square;
+    count++;
   }
+  return { count, square: found };
 };
 
 /**
- * player が pos へ着手すると仮定したとき、ルール上合法かを返す。
- *
- * White は常に合法。
- * Black は forbiddenRuleEnabled が有効な場合のみ checkForbiddenMove に委ねる。
- * checkForbiddenMove 内部で五連は禁手より優先される。
- *
- * 注意:
- *   この関数は UI 側の forbiddenMoves マスクを参照しない。
- *   UI マスクとの整合は呼び出し側で扱う。
+ * side が lastSquare へ打ったことで生じた、勝ちになるマスを探す。
+ * 五は必ず lastSquare を含むため、同じ直線上の距離 4 以内だけを調べる。
  */
-export const isHypotheticalLegal = (
-  board: BoardState,
-  pos: Position,
-  player: Player,
-  forbiddenRuleEnabled: boolean = true
-): boolean => {
-  if (board[pos.row][pos.col] !== null) return false;
-  if (player !== 'Black') return true;
-  if (!forbiddenRuleEnabled) return true;
-  return !checkForbiddenMove(board, pos, player).isForbidden;
-};
-
-/**
- * UI から渡された forbiddenMoves を含む合法性判定。
- *
- * 動的禁手を導入しない箇所では、root の forbiddenMoves を尊重する。
- */
-export const isUiLegalMove = (
-  board: BoardState,
-  pos: Position,
-  forbiddenMoves: boolean[][]
-): boolean => {
-  const { row, col } = pos;
-  return board[row][col] === null && !forbiddenMoves[row][col];
-};
-
-/**
- * mover 側の着手合法性を判定する。
- *
- * UI forbiddenMoves を優先し、Black の場合は forbiddenRuleEnabled が有効なときのみ
- * checkForbiddenMove も参照する。
- * own win そのものは checkForbiddenMove 内で勝利優先されるため、
- * 正確な五連勝ち手は禁手扱いされない。
- */
-export const isMoverLegal = (
-  board: BoardState,
-  pos: Position,
-  player: Player,
-  forbiddenMoves: boolean[][],
-  forbiddenRuleEnabled: boolean = true
-): boolean => {
-  if (!isUiLegalMove(board, pos, forbiddenMoves)) return false;
-  if (player !== 'Black') return true;
-  if (!forbiddenRuleEnabled) return true;
-  return !checkForbiddenMove(board, pos, player).isForbidden;
-};
-
-/**
- * player が (row, col) へ着手したと仮定したときのパターン集計を返す。
- *
- * LineCache があればラインコードに中心値を加算してテーブル参照し、
- * なければ getLineCode + PATTERN_TABLE で計算する。
- *
- * 評価スコアは計算しない。パターン種別のカウントのみを返す。
- * 戻り値は呼び出し元へ渡るため、都度新規配列を生成する。
- */
-export const getHypotheticalPatternCounts = (
-  board: BoardState,
-  lineCache: LineCacheState | null,
-  row: number,
-  col: number,
-  player: Player
-): PatternCount => {
-  const counts = createEmptyPatternCount();
-  const centerWeight = POSITION_WEIGHT[4];
-
-  if (lineCache) {
-    const caches = lineCache.caches[player];
-    for (let d = 0; d < DIRECTIONS.length; d++) {
-      // 中心セルは空マス（値 0）前提。自石を置くため centerWeight を加算。
-      const code = caches[d][row][col] + centerWeight;
-      counts[PATTERN_TABLE[code]]++;
+export const findWinningSquaresAfter = (
+  board: SearchBoard,
+  lastSquare: number,
+  side: Side
+): WinningSquares => {
+  const { cells } = board;
+  let count = 0;
+  let found = NO_SQUARE;
+  for (const step of STEPS) {
+    for (let offset = -4; offset <= 4; offset++) {
+      const square = lastSquare + offset * step;
+      if (cells[square] !== EMPTY || !board.isWinningMove(square, side)) {
+        continue;
+      }
+      found = square;
+      count++;
+      if (count >= 2) return { count, square: found };
     }
-    return counts;
+  }
+  return { count, square: found };
+};
+
+/** side が square へ打つことがルール上許されるかを返す */
+export const isLegalMove = (
+  board: SearchBoard,
+  square: number,
+  side: Side,
+  forbiddenRuleEnabled: boolean
+): boolean =>
+  side !== BLACK || !forbiddenRuleEnabled || !board.isForbidden(square);
+
+/**
+ * side が四を作れるマスを、有望な順に返す。
+ * 活四を優先し、次に四の数が多い順、同じならマスの順に並べる。
+ */
+export const generateFourMoves = (
+  board: SearchBoard,
+  side: Side,
+  forbiddenRuleEnabled: boolean
+): number[] => {
+  const { cells, candidates, candidateCount } = board;
+  const patterns = board.patterns[side];
+  const moves: number[] = [];
+  for (let i = 0; i < candidateCount; i++) {
+    const square = candidates[i];
+    if ((patterns[square] & FOUR_MASK) === 0) continue;
+    if (cells[square] !== EMPTY) continue;
+    if (!isLegalMove(board, square, side, forbiddenRuleEnabled)) continue;
+    moves.push(square);
   }
 
-  for (const [dx, dy] of DIRECTIONS) {
-    const code = getLineCode(board, row, col, dx, dy, player, 1);
-    counts[PATTERN_TABLE[code]]++;
-  }
-  return counts;
+  const rank = (square: number): number => {
+    const packed = patterns[square];
+    const isOpenFour = countInPacked(packed, PATTERN_INDEX.OPEN_FOUR) > 0;
+    return (
+      (isOpenFour ? 8 : 0) + countInPacked(packed, PATTERN_INDEX.CLOSED_FOUR)
+    );
+  };
+  return moves.sort((a, b) => rank(b) - rank(a) || a - b);
 };

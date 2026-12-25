@@ -120,9 +120,9 @@ npm run arena
 - αβ枝刈り・時間制限付き反復深化・PVS（Principal Variation Search）・LMR（Late Move Reduction）により探索効率を向上させています。ラインパターンを 3 進整数にエンコードしパターンテーブルで参照することで、評価・候補手生成を高速化しています
 - TT Move・Killer・History・Countermove により有望な候補手を優先的に探索します
 - 局面評価は、各方向のラインパターンに基づいて攻撃と防御の脅威をスコア化し、盤面全体の上位候補へ集約します。Top-K に漏れる中小脅威の累積価値を脅威密度ボーナスとして補助的に加算し、分散した脅威や厚みも評価に反映します
-- Transposition Table・Zobrist Hashing・差分ラインキャッシュ・Static Eval Cache・候補集合の増分管理により、繰り返し局面と評価結果を再利用します。主要キャッシュは Typed Array による固定サイズハッシュテーブルで実装しています
+- Transposition Table・Zobrist Hashing・探索専用盤面での形と候補マスの差分更新・葉評価キャッシュにより、繰り返し局面と評価結果を再利用します。主要キャッシュは Typed Array による固定サイズハッシュテーブルで実装しています
 - 連続四による即勝ち手順を短時間で証明する Root VCF（Victory by Continuous Four）と、葉ノードでの戦術的読み伸ばし（Quiescence Search）を備えています
-- Threat Model に基づく forced move list の生成と、探索中の限定動的禁手判定により、禁手ルール下での戦術精度を向上させています
+- 五・活四に関わる必須の手を読み漏らさない仕組みと、探索中のすべての局面での禁じ手判定により、禁手ルール下での戦術精度を向上させています
 
 ### 設定・テーマ
 
