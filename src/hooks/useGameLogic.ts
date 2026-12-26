@@ -27,7 +27,8 @@ interface GameSnapshot {
   stoneCount: number;
 }
 
-export const useGameLogic = () => {
+/** useForbiddenRule は勝敗の判定に使う。禁じ手の着手を止めるのは呼び出し側が担う */
+export const useGameLogic = (useForbiddenRule: boolean) => {
   const [board, setBoard] = useState<BoardState>(createEmptyBoard());
   const [currentPlayer, setCurrentPlayer] = useState<Player>('Black');
   const [gameStatus, setGameStatus] = useState<GameStatus>('Playing');
@@ -95,7 +96,7 @@ export const useGameLogic = () => {
     const nextStoneCount = currentStoneCount + 1;
 
     let nextStatus: GameStatus | null = null;
-    if (checkWin(newBoard, move, player)) {
+    if (checkWin(newBoard, move, player, useForbiddenRule)) {
       nextStatus = player === 'Black' ? 'BlackWins' : 'WhiteWins';
     } else if (nextStoneCount === BOARD_SIZE * BOARD_SIZE) {
       nextStatus = 'Draw';
@@ -120,7 +121,7 @@ export const useGameLogic = () => {
     } else {
       setCurrentPlayer(nextPlayer);
     }
-  }, []);
+  }, [useForbiddenRule]);
 
   const undoOne = useCallback((): boolean => {
     if (historyRef.current.length === 0) return false;

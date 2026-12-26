@@ -26,6 +26,10 @@ interface Refusal {
 }
 
 const App = () => {
+  const { preference, setPreference } = useTheme();
+  const { settings, applySettings } = useGameSettings();
+  const { gameMode, playerColor, useForbiddenRule, aiLevel } = settings;
+
   const {
     board,
     currentPlayer,
@@ -38,11 +42,7 @@ const App = () => {
     undoToPlayerTurn,
     canUndoToPlayerTurn,
     resetGameLogic,
-  } = useGameLogic();
-
-  const { preference, setPreference } = useTheme();
-  const { settings, applySettings } = useGameSettings();
-  const { gameMode, playerColor, useForbiddenRule, aiLevel } = settings;
+  } = useGameLogic(useForbiddenRule);
 
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);

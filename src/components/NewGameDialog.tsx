@@ -145,7 +145,7 @@ const NewGameDialog = ({ settings, movesToLose, onStart, onClose }: NewGameDialo
           <p id="forbidden-rule-note" className="dialog-note">
             {draft.useForbiddenRule
               ? '黒は三三・四四・長連（6つ以上の並び）に打てません。白に制限はありません。'
-              : '黒もどこにでも打てます。ただし、黒の勝ちはちょうど5つ並べたときだけです。'}
+              : '黒も白と同じく、どこにでも打て、5つ以上並べれば勝ちです。'}
           </p>
         </fieldset>
 

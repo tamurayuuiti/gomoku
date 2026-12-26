@@ -25,7 +25,7 @@ const LINE_DIRECTIONS = [
 
 /**
  * 勝ちを決めた手を通る連の石を、端から順に返す。勝ちが確定した盤面に対して使う。
- * 黒はちょうど五連、白は五連以上の並びを対象とする（checkWin と同じ条件）。
+ * 長連になる黒の手は、禁じ手ルールが有効なら打てないため、ここでは区別しない。
  */
 export const findWinningStones = (board: BoardState, lastMove: Position): Position[] | null => {
   const player = board[lastMove.row][lastMove.col];
@@ -44,7 +44,7 @@ export const findWinningStones = (board: BoardState, lastMove: Position): Positi
     const end = walk(1);
     const length =
       Math.max(Math.abs(end.row - start.row), Math.abs(end.col - start.col)) + 1;
-    if (player === 'Black' ? length === 5 : length >= 5) {
+    if (length >= 5) {
       return Array.from({ length }, (_, i) => ({
         row: start.row + dRow * i,
         col: start.col + dCol * i,

@@ -288,7 +288,7 @@ export const generateMoves = (
 /**
  * 置換表の手と CRITICAL の手のうち、winner が打てば勝ちになるマスを out へ書き込む。
  *
- * スコアは黒の長連も五として扱うため、実際に勝ちになるかを盤面で確かめる。
+ * スコアは長連も五として扱うため、ルール上も勝ちになるかを盤面で確かめる。
  */
 const collectFiveMoves = (
   board: SearchBoard,
