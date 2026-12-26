@@ -1,5 +1,5 @@
 // src/components/Board.tsx
-// 盤面。罫線・星・座標・勝った石の印を描き、キーボードでの移動と着手を受け持つ。
+// 盤面。罫線・星・座標・勝ち筋の線を描き、キーボードでの移動と着手を受け持つ。
 
 import { Fragment, useCallback, useMemo, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, Ref } from 'react';
@@ -14,7 +14,7 @@ interface BoardProps {
   /** 人が打てる手番の色。打てないとき（AI の番・終局後）は null */
   playableColor: Player | null;
   lastMove: Position | null;
-  /** 勝敗が決まった盤面か。true のとき勝った石に印を付ける */
+  /** 勝敗が決まった盤面か。true のとき勝った石を線で結ぶ */
   isWon: boolean;
   forbiddenMoves: boolean[][];
   refusedPoint: Position | null;
@@ -154,20 +154,18 @@ const Board = ({
 
         {winningStones && (
           <svg
-            className="winning-stones"
+            className="winning-line"
             data-winner={winner}
             viewBox={`0 0 ${BOARD_SIZE} ${BOARD_SIZE}`}
             aria-hidden="true"
           >
-            {winningStones.map(({ row, col }, order) => (
-              <circle
-                key={order}
-                cx={col + 0.5}
-                cy={row + 0.5}
-                r=".31"
-                style={{ '--order': order } as CSSProperties}
-              />
-            ))}
+            <line
+              x1={winningStones[0].col + 0.5}
+              y1={winningStones[0].row + 0.5}
+              x2={winningStones[winningStones.length - 1].col + 0.5}
+              y2={winningStones[winningStones.length - 1].row + 0.5}
+              pathLength="1"
+            />
           </svg>
         )}
       </div>

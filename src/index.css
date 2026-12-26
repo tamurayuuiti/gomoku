@@ -443,7 +443,7 @@
   }
 
   .star-points,
-  .winning-stones {
+  .winning-line {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -656,29 +656,37 @@
     }
   }
 
-  /* 勝った石を端から順に輪で示す */
-  .winning-stones circle {
-    fill: none;
+  /* 勝った石を端から端まで 1 本の線で結ぶ */
+  .winning-line line {
     stroke: var(--color-stone-white);
-    stroke-width: 0.055;
-    animation: mark-stone 160ms ease-out backwards;
-    animation-delay: calc(180ms + var(--order) * 70ms);
+    stroke-width: 0.12;
+    stroke-linecap: round;
+    animation: draw-line 360ms ease-out 180ms backwards;
   }
 
-  .winning-stones[data-winner="White"] circle {
+  .winning-line[data-winner="White"] line {
     stroke: var(--color-stone-black);
   }
 
-  @keyframes mark-stone {
+  @keyframes draw-line {
     from {
       opacity: 0;
+      stroke-dasharray: 1;
+      stroke-dashoffset: 1;
+    }
+    1% {
+      opacity: 1;
+    }
+    to {
+      stroke-dasharray: 1;
+      stroke-dashoffset: 0;
     }
   }
 
   @media (prefers-reduced-motion: reduce) {
     .point .stone-black,
     .point .stone-white,
-    .winning-stones circle {
+    .winning-line line {
       animation: none;
     }
   }
