@@ -1,11 +1,11 @@
 // src/components/Board.tsx
-// 盤面。罫線・星・座標・勝ち筋を描き、キーボードでの移動と着手を受け持つ。
+// 盤面。罫線・星・座標・勝った石の印を描き、キーボードでの移動と着手を受け持つ。
 
 import { useCallback, useMemo, useState } from 'react';
-import type { KeyboardEvent, Ref } from 'react';
+import type { CSSProperties, KeyboardEvent, Ref } from 'react';
 import type { BoardState, Player, Position } from '@/types/game';
 import { BOARD_SIZE } from '@/utils/gameLogic';
-import { COLUMN_LABELS, findWinningLine, rowLabel } from '@/utils/boardView';
+import { COLUMN_LABELS, findWinningStones, rowLabel } from '@/utils/boardView';
 import Intersection from './Intersection';
 
 interface BoardProps {
@@ -14,7 +14,7 @@ interface BoardProps {
   /** 人が打てる手番の色。打てないとき（AI の番・終局後）は null */
   playableColor: Player | null;
   lastMove: Position | null;
-  /** 勝敗が決まった盤面か。true のとき勝ち筋を示す */
+  /** 勝敗が決まった盤面か。true のとき勝った石に印を付ける */
   isWon: boolean;
   forbiddenMoves: boolean[][];
   refusedPoint: Position | null;
@@ -32,9 +32,11 @@ const STAR_POINTS = [
 ];
 
 const GRID_PATH = Array.from(
-  { length: BOARD_SIZE },
-  (_, i) => `M.5 ${i + 0.5}H${LAST + 0.5}M${i + 0.5} .5V${LAST + 0.5}`
+  { length: BOARD_SIZE - 2 },
+  (_, i) => `M.5 ${i + 1.5}H${LAST + 0.5}M${i + 1.5} .5V${LAST + 0.5}`
 ).join('');
+
+const FRAME_PATH = `M.5 .5H${LAST + 0.5}V${LAST + 0.5}H.5Z`;
 
 const Board = ({
   ref,
@@ -90,11 +92,11 @@ const Board = ({
       ?.focus();
   };
 
-  const winningLine = useMemo(
-    () => (isWon && lastMove ? findWinningLine(board, lastMove) : null),
+  const winningStones = useMemo(
+    () => (isWon && lastMove ? findWinningStones(board, lastMove) : null),
     [isWon, lastMove, board]
   );
-  const winner = winningLine && lastMove ? board[lastMove.row][lastMove.col] : null;
+  const winner = winningStones && lastMove ? board[lastMove.row][lastMove.col] : null;
 
   return (
     <div ref={ref} className="board" data-playable={playableColor ?? undefined}>
@@ -123,6 +125,7 @@ const Board = ({
           aria-hidden="true"
         >
           <path d={GRID_PATH} vectorEffect="non-scaling-stroke" />
+          <path className="board-frame" d={FRAME_PATH} vectorEffect="non-scaling-stroke" />
           {STAR_POINTS.map(([row, col]) => (
             <circle key={`${row}-${col}`} cx={col + 0.5} cy={row + 0.5} r=".1" />
           ))}
@@ -147,19 +150,22 @@ const Board = ({
           </div>
         ))}
 
-        {winningLine && (
+        {winningStones && (
           <svg
-            className="winning-line"
+            className="winning-stones"
             data-winner={winner}
             viewBox={`0 0 ${BOARD_SIZE} ${BOARD_SIZE}`}
             aria-hidden="true"
           >
-            <line
-              x1={winningLine.start.col + 0.5}
-              y1={winningLine.start.row + 0.5}
-              x2={winningLine.end.col + 0.5}
-              y2={winningLine.end.row + 0.5}
-            />
+            {winningStones.map(({ row, col }, order) => (
+              <circle
+                key={order}
+                cx={col + 0.5}
+                cy={row + 0.5}
+                r=".31"
+                style={{ '--order': order } as CSSProperties}
+              />
+            ))}
           </svg>
         )}
       </div>

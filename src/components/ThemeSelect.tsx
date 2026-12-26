@@ -15,21 +15,22 @@ const OPTIONS: { value: ThemePreference; label: string }[] = [
 ];
 
 const ThemeSelect = ({ preference, onChange }: ThemeSelectProps) => (
-  <select
-    className="theme-select"
-    aria-label="表示テーマ"
-    value={preference}
-    onChange={(event) => {
-      const selected = OPTIONS.find((option) => option.value === event.target.value);
-      if (selected) onChange(selected.value);
-    }}
-  >
-    {OPTIONS.map(({ value, label }) => (
-      <option key={value} value={value}>
-        {label}
-      </option>
-    ))}
-  </select>
+  <span className="theme-select">
+    <select
+      aria-label="表示テーマ"
+      value={preference}
+      onChange={(event) => {
+        const selected = OPTIONS.find((option) => option.value === event.target.value);
+        if (selected) onChange(selected.value);
+      }}
+    >
+      {OPTIONS.map(({ value, label }) => (
+        <option key={value} value={value}>
+          {label}
+        </option>
+      ))}
+    </select>
+  </span>
 );
 
 export default ThemeSelect;

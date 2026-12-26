@@ -3,38 +3,49 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* 配色の方針: 色を持つのは盤だけとし、まわりは無彩色に近づける。
-   朱は「打てない」ことを示すときだけに使う。 */
+   朱は「打てない」ことを示すときだけに使う。
+   陰影の方針: 実物のある盤と石だけに付け、光は左上の 1 方向にそろえる。 */
 @theme {
-  --color-page: #eceeed;
-  --color-ink: #191c1b;
-  --color-ink-sub: #4f5653;
-  --color-rule: #b9bfbc;
-  --color-control: #7b827f;
-  --color-refuse: #a81e12;
+  --color-page: #dde1df;
+  --color-surface: #f5f7f6;
+  --color-ink: #181b1a;
+  --color-ink-sub: #4a514e;
+  --color-rule: #b7bebb;
+  --color-control: #747c78;
+  --color-refuse: #a01a0f;
 
-  --color-wood: #d9ae69;
-  --color-wood-line: #4a3517;
+  --color-wood: #dcb16c;
+  --color-wood-side: #a87a3d;
+  --color-wood-line: #47310f;
   --color-forbidden: #8f1408;
-  --color-stone-black: #171918;
-  --color-stone-white: #fafaf7;
+  --color-stone-black: #141615;
+  --color-stone-black-lit: #484c4a;
+  --color-stone-white: #fbfaf6;
+  --color-stone-white-shade: #d5d1c4;
+  --color-stone-white-edge: #5f5239;
 
-  --font-sans: "Hiragino Sans", "BIZ UDPGothic", "Noto Sans JP", sans-serif;
+  --font-sans: "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif;
 }
 
 .dark {
-  --color-page: #262a28;
-  --color-ink: #e7eae8;
-  --color-ink-sub: #a5adaa;
-  --color-rule: #474e4b;
+  --color-page: #1e2120;
+  --color-surface: #2e3331;
+  --color-ink: #e9ecea;
+  --color-ink-sub: #a9b1ae;
+  --color-rule: #434a47;
   --color-control: #868e8a;
   --color-refuse: #ff9a8a;
 
   /* 盤と石は実物と同じ関係を保ち、暗い部屋に置いたように明るさだけを落とす */
-  --color-wood: #b08a50;
-  --color-wood-line: #2e200c;
+  --color-wood: #b38c51;
+  --color-wood-side: #6f4f25;
+  --color-wood-line: #2b1d09;
   --color-forbidden: #6f0d04;
-  --color-stone-black: #0f1110;
-  --color-stone-white: #ecebe5;
+  --color-stone-black: #0e100f;
+  --color-stone-black-lit: #454947;
+  --color-stone-white: #efeee8;
+  --color-stone-white-shade: #bdb9ac;
+  --color-stone-white-edge: #453b28;
 
   color-scheme: dark;
 }
@@ -92,17 +103,50 @@
   }
 
   .game-header h1 {
-    font-size: 1rem;
+    font-size: 1.0625rem;
     font-weight: 700;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.06em;
   }
 
   .theme-select {
-    min-height: 2.75rem;
-    padding-inline: 0.25rem;
-    background-color: var(--color-page);
+    display: grid;
+    align-items: center;
     color: var(--color-ink-sub);
     font-size: 0.8125rem;
+  }
+
+  .theme-select select {
+    grid-area: 1 / 1;
+    appearance: none;
+    min-height: 2.75rem;
+    padding-inline: 0.5rem 1.25rem;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+
+  /* 開くことを示す山形 */
+  .theme-select::after {
+    content: "";
+    grid-area: 1 / 1;
+    justify-self: end;
+    width: 0.4375rem;
+    height: 0.4375rem;
+    margin-right: 0.1875rem;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-25%) rotate(45deg);
+    pointer-events: none;
+  }
+
+  @media (hover: hover) {
+    .theme-select:hover {
+      color: var(--color-ink);
+    }
+  }
+
+  .theme-select option {
+    background-color: var(--color-surface);
+    color: var(--color-ink);
   }
 
   .game-actions {
@@ -118,14 +162,19 @@
   @media (min-width: 40rem) and (min-height: 30rem) {
     .game {
       --board-edge: 1.25rem;
-      --board-space: min(100cqi - 2rem, 100dvh - 14rem);
+      --board-space: min(100cqi - 2rem, 100dvh - 14.5rem);
+    }
+
+    /* 盤の手前の厚みと離す */
+    .game-actions {
+      margin-top: 0.5rem;
     }
   }
 
   /* 横長の画面: 盤を高さいっぱいに置き、状態と操作を右に並べる */
   @media (min-aspect-ratio: 1/1) {
     .game {
-      --side: clamp(16rem, 26cqi, 21rem);
+      --side: clamp(16rem, 26cqi, 20rem);
       --gap: clamp(0.5rem, 3cqi, 2.5rem);
       --board-space: min(100dvh, 100cqi - var(--side) - var(--gap));
 
@@ -156,6 +205,7 @@
     /* 終局後に増える「もう一局」は 2 段目に置き、ほかのボタンを動かさない */
     .game-actions {
       flex-wrap: wrap;
+      margin-top: 0;
     }
 
     .game-actions .button-primary {
@@ -170,6 +220,20 @@
       align-self: center;
       padding-block: 1rem;
     }
+
+    .game-header {
+      min-height: 2.75rem;
+      margin-bottom: 1rem;
+    }
+
+    .game-header h1 {
+      font-size: 1.5rem;
+      line-height: 1;
+    }
+
+    .site-footer {
+      padding-bottom: 0;
+    }
   }
 
   /* ================================================================
@@ -178,30 +242,29 @@
   .players {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    border-top: 1px solid var(--color-rule);
+    gap: 0.25rem;
+    padding-inline: 0.75rem;
   }
 
   .players li {
     display: grid;
-    grid-template-columns: 1.25rem 1fr auto;
-    column-gap: 0.5rem;
+    grid-template-columns: auto 1fr auto;
+    column-gap: 0.625rem;
     align-items: center;
-    padding: 0.375rem 0.75rem;
-    border-bottom: 3px solid transparent;
-    font-size: 0.9375rem;
+    padding: 0.375rem 0.5rem;
+    border-radius: 6px;
+    line-height: 1.35;
   }
 
+  /* 手番の側だけ面を明るくし、視線を置く先を 1 つにする */
   .players li[data-active] {
-    border-bottom-color: var(--color-ink);
-  }
-
-  .players li + li {
-    border-left: 1px solid var(--color-rule);
+    background-color: var(--color-surface);
   }
 
   .players .stone {
-    width: 1.25rem;
-    height: 1.25rem;
+    grid-row: span 2;
+    width: 1.75rem;
+    height: 1.75rem;
   }
 
   .player-name,
@@ -209,31 +272,41 @@
     white-space: nowrap;
   }
 
-  .player-state {
+  .player-name {
+    font-size: 0.9375rem;
+  }
+
+  .players li[data-active] .player-name {
     font-weight: 700;
-    font-size: 0.875rem;
+  }
+
+  .player-state {
+    font-size: 0.8125rem;
+    font-weight: 700;
   }
 
   .player-note {
     grid-column: 2 / -1;
     color: var(--color-ink-sub);
     font-size: 0.75rem;
+    white-space: nowrap;
   }
 
   .message {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     gap: 0.75rem;
-    height: 2.5rem;
+    height: 2.75rem;
     padding-inline: 0.75rem;
-    border-top: 1px solid var(--color-rule);
     font-size: 0.875rem;
+    line-height: 2.75rem;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
 
   .message-result {
-    font-size: 1.25rem;
+    font-size: 1.375rem;
+    letter-spacing: 0.02em;
   }
 
   .message-refusal {
@@ -241,23 +314,94 @@
     font-weight: 700;
   }
 
+  @media (max-width: 22rem) {
+    .players li {
+      column-gap: 0.5rem;
+      padding-inline: 0.375rem;
+    }
+
+    .players .stone {
+      width: 1.375rem;
+      height: 1.375rem;
+    }
+  }
+
   @media (min-aspect-ratio: 1/1) {
     .players {
       grid-template-columns: 1fr;
+      padding-inline: 0;
     }
 
-    .players li,
-    .players li[data-active] {
-      border-bottom: 0;
+    .players li {
+      padding-inline: 0.75rem;
     }
 
-    .players li[data-active] {
-      box-shadow: inset 3px 0 0 var(--color-ink);
+    .message {
+      padding-inline: 0.75rem;
+    }
+  }
+
+  @media (min-aspect-ratio: 1/1) and (min-height: 30rem) {
+    .players li {
+      column-gap: 0.875rem;
+      padding: 0.75rem;
     }
 
-    .players li + li {
-      border-left: 0;
-      border-top: 1px solid var(--color-rule);
+    .players .stone {
+      width: 2.5rem;
+      height: 2.5rem;
+    }
+
+    .player-name {
+      font-size: 1.125rem;
+    }
+
+    .player-state {
+      font-size: 0.875rem;
+    }
+
+    .message {
+      height: 4.5rem;
+      font-size: 0.9375rem;
+      line-height: 4.5rem;
+    }
+
+    .message-result {
+      font-size: 1.875rem;
+    }
+  }
+
+  @media (min-aspect-ratio: 1/1) and (min-height: 50rem) and (min-width: 80rem) {
+    .game {
+      --side: 23rem;
+    }
+
+    .players .stone {
+      width: 3.25rem;
+      height: 3.25rem;
+    }
+
+    .player-name {
+      font-size: 1.375rem;
+    }
+
+    .player-state,
+    .player-note,
+    .game .site-footer a {
+      font-size: 0.9375rem;
+    }
+
+    .message {
+      font-size: 1.0625rem;
+    }
+
+    .message-result {
+      font-size: 2.25rem;
+    }
+
+    .game-actions .button {
+      min-height: 3.25rem;
+      font-size: 1rem;
     }
   }
 
@@ -265,13 +409,29 @@
      盤
      ================================================================ */
   .board {
+    /* 柾目の木目。縦に長いノイズを細い筋に見立て、盤の色の上に薄く重ねる */
+    --wood-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='900' height='900'%3E%3Cfilter id='g' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.13 .0009' numOctaves='3' seed='4'/%3E%3CfeColorMatrix values='0 0 0 0 .36 0 0 0 0 .2 0 0 0 0 .04 1 0 0 0 -.38'/%3E%3C/filter%3E%3Crect width='900' height='900' filter='url(%23g)'/%3E%3C/svg%3E");
+
     position: relative;
     width: calc(var(--board-side) + 2 * var(--board-edge));
     padding: var(--board-edge);
-    background-color: var(--color-wood);
+    background: var(--color-wood) var(--wood-grain) center / 100% 100%;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
     color: var(--color-wood-line);
     user-select: none;
     touch-action: manipulation;
+  }
+
+  /* 縁のある画面では、手前の木口を見せて厚みのある板にする */
+  @media (min-width: 40rem) and (min-height: 30rem) {
+    .board {
+      border-radius: 2px;
+      box-shadow:
+        inset 0 1px 0 rgb(255 255 255 / 0.3),
+        0 0.375rem 0 var(--color-wood-side),
+        0 0.5rem 0.5rem rgb(0 0 0 / 0.25),
+        0 1rem 1.75rem rgb(0 0 0 / 0.2);
+    }
   }
 
   .board-grid {
@@ -283,7 +443,7 @@
   }
 
   .board-lines,
-  .winning-line {
+  .winning-stones {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -296,6 +456,10 @@
     stroke: currentColor;
     stroke-width: 1px;
     shape-rendering: crispEdges;
+  }
+
+  .board-lines .board-frame {
+    stroke-width: 2px;
   }
 
   .board-lines circle {
@@ -346,8 +510,9 @@
   }
 
   .point:focus-visible {
-    outline: 3px solid var(--color-stone-black);
-    outline-offset: -2px;
+    outline: 2px solid var(--color-stone-black);
+    outline-offset: -1px;
+    border-radius: 2px;
     box-shadow: 0 0 0 3px var(--color-stone-white);
     z-index: 1;
   }
@@ -355,20 +520,49 @@
   .stone {
     display: grid;
     place-items: center;
-    width: 92%;
-    height: 92%;
+    width: 94%;
+    height: 94%;
     border-radius: 50%;
   }
 
+  /* 那智黒: 艶のない黒に、広くやわらかい照り */
   .stone-black {
-    background-color: var(--color-stone-black);
+    background: radial-gradient(
+        circle at 34% 28%,
+        var(--color-stone-black-lit),
+        color-mix(in srgb, var(--color-stone-black-lit) 50%, var(--color-stone-black)) 38%,
+        var(--color-stone-black) 78%
+      )
+      var(--color-stone-black);
     color: var(--color-stone-white);
   }
 
+  /* 蛤: 縁に向かってわずかに沈む白 */
   .stone-white {
-    background-color: var(--color-stone-white);
+    background: radial-gradient(
+        circle at 36% 30%,
+        #fff,
+        var(--color-stone-white) 45%,
+        var(--color-stone-white-shade)
+      )
+      var(--color-stone-white);
     color: var(--color-stone-black);
-    box-shadow: inset 0 0 0 1px #3d403f;
+    box-shadow: inset 0 0 0 1px var(--color-stone-white-edge);
+  }
+
+  .point .stone-black,
+  .point .stone-white {
+    animation: place-stone 140ms ease-out;
+  }
+
+  .point .stone-black {
+    box-shadow: 1px 2px 3px rgb(40 22 0 / 0.5);
+  }
+
+  .point .stone-white {
+    box-shadow:
+      inset 0 0 0 1px var(--color-stone-white-edge),
+      1px 2px 3px rgb(40 22 0 / 0.45);
   }
 
   .dark .players .stone-black {
@@ -376,10 +570,18 @@
   }
 
   .last-move {
-    width: 30%;
-    height: 30%;
+    width: 28%;
+    height: 28%;
     border-radius: 50%;
     background-color: currentColor;
+  }
+
+  /* 指から盤へ下ろす動き。置いた石だけに 1 度だけ付ける */
+  @keyframes place-stone {
+    from {
+      opacity: 0.4;
+      transform: translate(-3%, -8%) scale(1.14);
+    }
   }
 
   /* 打つ前の石の影と禁じ手の印。指す先があるとき（ホバー・フォーカス）だけ見せる */
@@ -431,15 +633,31 @@
     }
   }
 
-  .winning-line {
+  /* 勝った石を端から順に輪で示す */
+  .winning-stones circle {
     fill: none;
-    stroke-width: 0.12;
-    stroke-linecap: round;
     stroke: var(--color-stone-white);
+    stroke-width: 0.055;
+    animation: mark-stone 160ms ease-out backwards;
+    animation-delay: calc(180ms + var(--order) * 70ms);
   }
 
-  .winning-line[data-winner="White"] {
+  .winning-stones[data-winner="White"] circle {
     stroke: var(--color-stone-black);
+  }
+
+  @keyframes mark-stone {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .point .stone-black,
+    .point .stone-white,
+    .winning-stones circle {
+      animation: none;
+    }
   }
 
   /* ================================================================
@@ -449,10 +667,17 @@
     min-height: 2.75rem;
     padding-inline: 0.5rem;
     border: 1px solid var(--color-control);
-    border-radius: 3px;
+    border-radius: 6px;
+    background-color: var(--color-surface);
     font-size: 0.9375rem;
     white-space: nowrap;
     cursor: pointer;
+  }
+
+  @media (hover: hover) {
+    .button:not(:disabled):hover {
+      border-color: var(--color-ink);
+    }
   }
 
   .button:active {
@@ -461,6 +686,7 @@
 
   .button:disabled {
     border-color: var(--color-rule);
+    background-color: transparent;
     color: var(--color-control);
     cursor: default;
   }
@@ -474,12 +700,13 @@
   }
 
   .dialog {
-    width: min(100% - 1.5rem, 27rem);
+    width: min(100% - 1.5rem, 26rem);
     max-height: calc(100dvh - 1rem);
     margin: auto;
-    border: 1px solid var(--color-control);
-    border-radius: 3px;
+    border: 1px solid var(--color-rule);
+    border-radius: 10px;
     background-color: var(--color-page);
+    box-shadow: 0 1rem 3rem rgb(0 0 0 / 0.35);
     color: var(--color-ink);
   }
 
@@ -489,55 +716,93 @@
 
   .dialog form {
     display: grid;
-    gap: 1rem;
+    gap: 1.125rem;
     padding: 1.25rem;
   }
 
   .dialog h2 {
-    font-size: 1.125rem;
+    font-size: 1.25rem;
     font-weight: 700;
+    line-height: 1.3;
   }
 
   .dialog legend {
-    margin-bottom: 0.25rem;
-    font-size: 0.875rem;
-    font-weight: 700;
+    margin-bottom: 0.375rem;
+    color: var(--color-ink-sub);
+    font-size: 0.8125rem;
   }
 
   .dialog fieldset:disabled {
-    color: var(--color-control);
+    opacity: 0.45;
   }
 
+  /* 選択肢を 1 本の帯に並べ、選んだものを塗りで示す */
   .choices {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    column-gap: 1rem;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    border: 1px solid var(--color-control);
+    border-radius: 6px;
+    background-color: var(--color-surface);
   }
 
   .choices label {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 0.625rem;
+    justify-content: center;
+    gap: 0.5rem;
     min-height: 2.75rem;
+    border-radius: 5px;
     font-size: 0.9375rem;
+    white-space: nowrap;
     cursor: pointer;
   }
 
+  .choices label + label:not(:has(:checked))::before {
+    content: "";
+    position: absolute;
+    inset: 0.75rem auto 0.75rem 0;
+    border-left: 1px solid var(--color-rule);
+  }
+
+  .choices label:has(:checked) + label::before {
+    display: none;
+  }
+
   .choices label:has(:checked) {
+    background-color: var(--color-ink);
+    color: var(--color-page);
     font-weight: 700;
   }
 
-  .choices .choice-wide {
-    grid-column: 1 / -1;
+  .choices label:has(:focus-visible) {
+    outline: 3px solid var(--color-ink);
+    outline-offset: 3px;
+    z-index: 1;
+  }
+
+  .dialog fieldset:disabled label {
+    cursor: default;
   }
 
   .choices input {
-    width: 1.125rem;
-    height: 1.125rem;
-    accent-color: var(--color-ink);
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .choices .stone {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+
+  .choices .stone-black {
+    box-shadow: 0 0 0 1px var(--color-control);
   }
 
   .dialog-note {
+    margin-top: 0.5rem;
     min-height: 3em;
     color: var(--color-ink-sub);
     font-size: 0.8125rem;
@@ -552,6 +817,21 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 0.5rem;
+  }
+
+  @media (max-height: 40rem) {
+    .dialog form {
+      gap: 0.75rem;
+      padding: 1rem;
+    }
+
+    .dialog legend {
+      margin-bottom: 0.125rem;
+    }
+
+    .dialog-note {
+      margin-top: 0.25rem;
+    }
   }
 
   /* 横向きのスマートフォン: 「始める」まで一目で見えるよう 2 列に分ける */
@@ -570,13 +850,13 @@
       grid-column: 1 / -1;
     }
 
-    .dialog fieldset:nth-of-type(3),
+    .dialog fieldset:nth-of-type(4),
     .dialog-actions {
       grid-column: 2;
     }
 
-    .dialog fieldset:nth-of-type(1) {
-      grid-row: span 2;
+    .dialog fieldset:nth-of-type(4) {
+      grid-row: 2 / span 2;
     }
 
     .dialog-actions {
@@ -594,6 +874,7 @@
      ================================================================ */
   .site-footer {
     padding: 0.5rem 0.75rem 1rem;
+    line-height: 1.6;
     color: var(--color-ink-sub);
     font-size: 0.75rem;
   }
@@ -603,10 +884,17 @@
     align-items: center;
     min-height: 2.25rem;
     color: var(--color-ink);
-    font-size: 0.875rem;
+    font-size: 0.8125rem;
     text-decoration: underline;
     text-underline-offset: 0.25em;
     text-decoration-color: var(--color-control);
+  }
+
+  @media (hover: hover) {
+    .site-footer a:hover {
+      text-decoration-color: currentColor;
+      text-decoration-thickness: 2px;
+    }
   }
 
   .site-footer p {

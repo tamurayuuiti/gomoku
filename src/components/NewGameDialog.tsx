@@ -56,26 +56,41 @@ const NewGameDialog = ({ settings, movesToLose, onStart, onClose }: NewGameDialo
         <fieldset>
           <legend>相手</legend>
           <div className="choices">
-            {AI_LEVELS.map((level) => (
-              <label key={level}>
-                <input
-                  type="radio"
-                  name="opponent"
-                  checked={draft.gameMode === 'PvE' && draft.aiLevel === level}
-                  onChange={() => change({ gameMode: 'PvE', aiLevel: level })}
-                />
-                AI {AI_LEVEL_TABLE[level].label}
-              </label>
-            ))}
-            <label className="choice-wide">
+            <label>
+              <input
+                type="radio"
+                name="opponent"
+                checked={draft.gameMode === 'PvE'}
+                onChange={() => change({ gameMode: 'PvE' })}
+              />
+              AI と対局
+            </label>
+            <label>
               <input
                 type="radio"
                 name="opponent"
                 checked={draft.gameMode === 'PvP'}
                 onChange={() => change({ gameMode: 'PvP' })}
               />
-              人と対局（この画面で交互に打つ）
+              この画面で 2 人
             </label>
+          </div>
+        </fieldset>
+
+        <fieldset disabled={draft.gameMode === 'PvP'}>
+          <legend>AI の強さ</legend>
+          <div className="choices">
+            {AI_LEVELS.map((level) => (
+              <label key={level}>
+                <input
+                  type="radio"
+                  name="level"
+                  checked={draft.aiLevel === level}
+                  onChange={() => change({ aiLevel: level })}
+                />
+                {AI_LEVEL_TABLE[level].label}
+              </label>
+            ))}
           </div>
         </fieldset>
 
@@ -89,6 +104,7 @@ const NewGameDialog = ({ settings, movesToLose, onStart, onClose }: NewGameDialo
                 checked={draft.playerColor === 'Black'}
                 onChange={() => change({ playerColor: 'Black' })}
               />
+              <span className="stone stone-black" aria-hidden="true" />
               黒（先手）
             </label>
             <label>
@@ -98,6 +114,7 @@ const NewGameDialog = ({ settings, movesToLose, onStart, onClose }: NewGameDialo
                 checked={draft.playerColor === 'White'}
                 onChange={() => change({ playerColor: 'White' })}
               />
+              <span className="stone stone-white" aria-hidden="true" />
               白（後手）
             </label>
           </div>

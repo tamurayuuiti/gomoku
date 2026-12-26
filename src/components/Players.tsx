@@ -36,8 +36,9 @@ const Players = ({
             aria-hidden="true"
           />
           <span className="player-name">
-            {color === 'Black' ? '黒' : '白'}
-            {name && ` ${name}`}
+            {/* 名前があるときは、石の色を隣の石の絵で示す */}
+            <span className={name ? 'sr-only' : undefined}>{color === 'Black' ? '黒' : '白'}</span>
+            {name}
           </span>
           <span className="player-state">{isTurn && (isAi ? '考慮中' : '手番')}</span>
           <span className="player-note">

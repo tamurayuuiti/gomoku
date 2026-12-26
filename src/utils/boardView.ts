@@ -24,13 +24,10 @@ const LINE_DIRECTIONS = [
 ] as const;
 
 /**
- * 勝ちを決めた手を通る連の両端を返す。勝ちが確定した盤面に対して使う。
+ * 勝ちを決めた手を通る連の石を、端から順に返す。勝ちが確定した盤面に対して使う。
  * 黒はちょうど五連、白は五連以上の並びを対象とする（checkWin と同じ条件）。
  */
-export const findWinningLine = (
-  board: BoardState,
-  lastMove: Position
-): { start: Position; end: Position } | null => {
+export const findWinningStones = (board: BoardState, lastMove: Position): Position[] | null => {
   const player = board[lastMove.row][lastMove.col];
   if (player === null) return null;
 
@@ -47,7 +44,12 @@ export const findWinningLine = (
     const end = walk(1);
     const length =
       Math.max(Math.abs(end.row - start.row), Math.abs(end.col - start.col)) + 1;
-    if (player === 'Black' ? length === 5 : length >= 5) return { start, end };
+    if (player === 'Black' ? length === 5 : length >= 5) {
+      return Array.from({ length }, (_, i) => ({
+        row: start.row + dRow * i,
+        col: start.col + dCol * i,
+      }));
+    }
   }
   return null;
 };
