@@ -161,7 +161,7 @@
 
   @media (min-width: 40rem) and (min-height: 30rem) {
     .game {
-      --board-edge: 1.25rem;
+      --board-edge: 1.375rem;
       --board-space: min(100cqi - 2rem, 100dvh - 14.5rem);
     }
 
@@ -373,6 +373,7 @@
 
   @media (min-aspect-ratio: 1/1) and (min-height: 50rem) and (min-width: 80rem) {
     .game {
+      --board-edge: 1.6875rem;
       --side: 23rem;
     }
 
@@ -489,11 +490,14 @@
     border-left: 1px solid;
   }
 
+  /* 座標。盤の端と、端の線に置いた石との中間に置く。文字は盤の大きさに合わせる */
   .board-rows,
   .board-columns {
+    --label-space: calc(var(--board-edge) + 2px);
+
     display: none;
     position: absolute;
-    font-size: 0.6875rem;
+    font-size: clamp(0.75rem, var(--board-side) / 15 * 0.3, 0.9375rem);
     line-height: 1;
     font-variant-numeric: tabular-nums;
   }
@@ -509,7 +513,7 @@
   .board-rows {
     left: 0;
     top: var(--board-edge);
-    width: var(--board-edge);
+    width: var(--label-space);
     height: var(--board-side);
     grid-template-rows: repeat(15, 1fr);
   }
@@ -518,7 +522,7 @@
     left: var(--board-edge);
     bottom: 0;
     width: var(--board-side);
-    height: var(--board-edge);
+    height: var(--label-space);
     grid-template-columns: repeat(15, 1fr);
   }
 
