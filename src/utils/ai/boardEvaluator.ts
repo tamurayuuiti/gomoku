@@ -9,7 +9,7 @@
 //     相手の手を防ぐ価値は加算しない。攻めと守りを同じマスに加算すると、
 //     両者の差を取ったときに脅威が相殺される。
 //   - 着手順の評価（scoreMove）は evaluator.ts が担い、スコア体系は異なる。
-//   - 黒の五以上・四・三の複合は、禁じ手や長連なら脅威として数えない。
+//   - 黒の五以上・四・三の複合は、禁じ手なら脅威として数えない。
 
 import { LEAF_EVAL_CONFIG } from './constants';
 import {
@@ -116,14 +116,9 @@ const summarizeThreats = (
     const kind = THREAT_KINDS[low];
 
     if (kind !== THREAT_NONE) {
-      // 黒が実際には打てない・勝ちにならないマスを除く。
-      // 禁じ手と長連は、必ず THREAT_NONE 以外の形として検出される。
-      if (side === BLACK) {
-        if (forbiddenRuleEnabled) {
-          if (board.isForbidden(square)) continue;
-        } else if (kind === THREAT_FIVE && !board.isWinningMove(square, side)) {
-          continue;
-        }
+      // 黒が打てないマスを除く。禁じ手は、必ず THREAT_NONE 以外の形として検出される。
+      if (side === BLACK && forbiddenRuleEnabled && board.isForbidden(square)) {
+        continue;
       }
       if (kind === THREAT_FIVE) {
         fiveCells++;

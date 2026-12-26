@@ -218,22 +218,23 @@ const isTatsuShi = (
 // 公開 API
 // ============================================================
 
+/**
+ * lastMove で player の勝ちが決まったかを返す。
+ * 五つ以上の並びで勝ちとする。禁じ手ルールが有効なときの黒だけは、ちょうど五連に限る（連珠ルール）。
+ */
 export const checkWin = (
   board: BoardState,
   lastMove: Position,
-  player: Player
+  player: Player,
+  useForbiddenRule: boolean
 ): boolean => {
+  const exactFiveOnly = player === 'Black' && useForbiddenRule;
   for (const [dRow, dCol] of DIRECTIONS) {
     const count =
       1 +
       countStonesInDirection(board, lastMove, player, dRow, dCol) +
       countStonesInDirection(board, lastMove, player, -dRow, -dCol);
-    // 黒はちょうど 5 連のみ勝利、白は 5 以上で勝利（連珠ルール）。
-    if (player === 'Black') {
-      if (count === 5) return true;
-    } else {
-      if (count >= 5) return true;
-    }
+    if (exactFiveOnly ? count === 5 : count >= 5) return true;
   }
   return false;
 };

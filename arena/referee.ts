@@ -116,7 +116,7 @@ export const playGame = (
 
     board[row][col] = player;
     moves.push({ row, col });
-    if (checkWin(board, { row, col }, player)) return finish(side, 'five');
+    if (checkWin(board, { row, col }, player, useForbiddenRule)) return finish(side, 'five');
   }
 
   return finish(null, 'draw');

@@ -8,9 +8,9 @@
 //   - 解決済みテーマ（'light' | 'dark'）の導出
 //   - document.documentElement への .dark クラスの同期
 //   - テーマ変更時の localStorage 書き込み
-//   - cyclePreference コールバックの提供（useCallback で identity 安定化）
+//   - テーマ設定を変更する setPreference の提供
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import { readItem, writeItem } from '@/utils/storage';
 
 // ============================================================
@@ -84,8 +84,7 @@ const getInitialPreference = (): ThemePreference => {
 
 export const useTheme = (): {
   preference: ThemePreference;
-  resolvedTheme: ResolvedTheme;
-  cyclePreference: () => void;
+  setPreference: (preference: ThemePreference) => void;
 } => {
   // lazy initializer で初回レンダリング時点で正しい設定値を確定させる（FOUC 対策）。
   const [preference, setPreference] = useState<ThemePreference>(getInitialPreference);
@@ -129,15 +128,5 @@ export const useTheme = (): {
     writeStoredPreference(preference);
   }, [resolvedTheme, preference]);
 
-  // テーマ設定を循環的に切り替える: system → light → dark → system。
-  // identity を安定化し、子コンポーネントの不要な再レンダーを防ぐ。
-  const cyclePreference = useCallback(() => {
-    setPreference(prev => {
-      if (prev === 'system') return 'light';
-      if (prev === 'light') return 'dark';
-      return 'system';
-    });
-  }, []);
-
-  return { preference, resolvedTheme, cyclePreference };
+  return { preference, setPreference };
 };

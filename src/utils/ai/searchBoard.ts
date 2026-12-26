@@ -309,16 +309,16 @@ export class SearchBoard {
 
   /**
    * 空マス square へ side が打つと勝ちになるかを返す。
-   * 禁じ手ルールが有効なら、黒は五と長連が同時にできる手を打てない（checkForbiddenMove と一致）。
+   * 禁じ手ルールが有効なら、黒はちょうど五だけが勝ちで、長連が同時にできる手は打てない
+   * （checkWin と checkForbiddenMove に一致）。
    */
   isWinningMove(square: number, side: Side): boolean {
-    // PATTERN_INDEX.WIN の個数。黒は長連を除く必要がある。
+    // PATTERN_INDEX.WIN の個数。長連も含まれる。
     if ((this.patterns[side][square] & 0x7) === 0) return false;
-    if (side === WHITE) return true;
+    if (side === WHITE || !this.forbiddenRuleEnabled) return true;
     let all = 0;
     for (let d = 0; d < 4; d++) all |= this.blackLineAt(square, d);
-    if (this.forbiddenRuleEnabled && (all & LINE_OVERLINE) !== 0) return false;
-    return (all & LINE_FIVE) !== 0;
+    return (all & (LINE_OVERLINE | LINE_FIVE)) === LINE_FIVE;
   }
 
   /** 空マス square が黒の禁じ手になるかを返す。結果は checkForbiddenMove と一致する */

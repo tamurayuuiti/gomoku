@@ -124,10 +124,11 @@ const startGameSessionForMove = (
 const isWinningMove = (
   board: BoardState,
   move: Position,
-  player: Player
+  player: Player,
+  forbiddenRuleEnabled: boolean
 ): boolean => {
   board[move.row][move.col] = player;
-  const win = checkWin(board, move, player);
+  const win = checkWin(board, move, player, forbiddenRuleEnabled);
   board[move.row][move.col] = null;
   return win;
 };
@@ -242,7 +243,8 @@ const recordNormalMoveSessionAndFinalizeWin = (
   move: Position | null,
   player: Player,
   stats: SearchStats,
-  stonesBefore: number
+  stonesBefore: number,
+  forbiddenRuleEnabled: boolean
 ): void => {
   const movePlayed = move !== null;
   recordMoveToSession(
@@ -250,7 +252,7 @@ const recordNormalMoveSessionAndFinalizeWin = (
     stonesBefore + (movePlayed ? 1 : 0),
     movePlayed
   );
-  if (move && isWinningMove(board, move, player)) {
+  if (move && isWinningMove(board, move, player, forbiddenRuleEnabled)) {
     finalizeGameSession('Win');
   }
 };
@@ -484,7 +486,8 @@ const finalizeVcfReturn = (
   player: Player,
   stats: SearchStats,
   startTime: number,
-  stonesBefore: number
+  stonesBefore: number,
+  forbiddenRuleEnabled: boolean
 ): Position => {
   stats.selectedMove = move;
   stats.selectedScore = AI_SCORES.WIN;
@@ -492,7 +495,7 @@ const finalizeVcfReturn = (
   stats.time.elapsedMs = performance.now() - startTime;
   stats.vcf.rootUsedAsFinalMove++;
 
-  const immediateWin = isWinningMove(board, move, player);
+  const immediateWin = isWinningMove(board, move, player, forbiddenRuleEnabled);
   if (immediateWin) {
     stats.nodes.immediateWin++;
   }
@@ -584,7 +587,8 @@ const runFixedDepthSearch = (
       currentTurn,
       stats,
       startTime,
-      stonesBefore
+      stonesBefore,
+      forbiddenRuleEnabled
     );
   }
 
@@ -622,7 +626,8 @@ const runFixedDepthSearch = (
     finalMove,
     currentTurn,
     stats,
-    stonesBefore
+    stonesBefore,
+    forbiddenRuleEnabled
   );
 
   return finalMove;
@@ -673,7 +678,8 @@ const runIterativeDeepeningSearch = (
       currentTurn,
       stats,
       startTime,
-      stonesBefore
+      stonesBefore,
+      forbiddenRuleEnabled
     );
   }
 
@@ -862,7 +868,8 @@ const runIterativeDeepeningSearch = (
     finalBest,
     currentTurn,
     stats,
-    stonesBefore
+    stonesBefore,
+    forbiddenRuleEnabled
   );
 
   return finalBest;
