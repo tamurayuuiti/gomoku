@@ -4,9 +4,10 @@
 //   - meta/OGP/canonical/JSON-LD/ファビコンの統一出力
 //   - 共通 CSS(guide.css)のインライン埋め込み(単一ファイル性を維持)
 //   - アプリ本体と共通の GA4 初期化モジュールスクリプトの埋め込み
+//   - 本体で選んだ表示テーマの反映
 //
 // 注意:
-//   - 出力は静的HTML(ビルド時渲染)。クライアント JS は計測モジュールのみ。
+//   - 出力は静的HTML(ビルド時渲染)。クライアント JS は表示テーマの反映と計測モジュールのみ。
 //   - JSON-LD はページ側のデータを受け取るだけ(生成ロジックは pages/ が持つ)。
 
 import type { ReactElement, ReactNode } from 'react';
@@ -25,6 +26,27 @@ export interface PageMeta {
   /** OGP 画像(URL)。省略時はアプリ共通 ogp.png */
   ogImage?: string;
 }
+
+// 本体（src/hooks/useTheme.ts）が保存した表示テーマに従う。未設定と「自動」では端末の設定に合わせる。
+// 明るい画面が一瞬出ないよう、本文より前に実行する。
+const THEME_SNIPPET = `
+  (() => {
+    const system = matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      let preference = null;
+      try {
+        preference = localStorage.getItem('gomoku-theme');
+      } catch {
+        // localStorage を使えないときは端末の設定に合わせる
+      }
+      const dark = preference === 'dark' || (preference !== 'light' && system.matches);
+      document.documentElement.classList.toggle('dark', dark);
+    };
+    apply();
+    system.addEventListener('change', apply);
+    addEventListener('storage', apply);
+  })();
+`;
 
 const GA_MODULE_SNIPPET = `
   // アプリ本体(src/utils/analytics.ts)と GA4 初期化ロジックを共有する。
@@ -73,6 +95,7 @@ export const renderPage = (meta: PageMeta, body: ReactElement): string => {
 <link rel="icon" href="${APP_URL}favicon.svg">
 ${jsonLdScripts}
 <style>${css}</style>
+<script>${THEME_SNIPPET}</script>
 <script type="module">${GA_MODULE_SNIPPET}</script>
 </head>
 <body>

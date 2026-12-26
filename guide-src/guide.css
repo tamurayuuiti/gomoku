@@ -1,149 +1,225 @@
+@import "../src/tokens.css";
+
+/* 配色・盤・石は本体と共有し（src/tokens.css）、組みは読み物に合わせる。
+   色を持つのは盤だけとし、朱は「禁じ手」を示すところだけに使う。 */
+
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;background:#f3ede2;color:#2c2620;
- font-family:-apple-system,BlinkMacSystemFont,"Hiragino Kaku Gothic ProN","Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif;
- line-height:1.9;-webkit-font-smoothing:antialiased;letter-spacing:.01em}
-.wrap{max-width:760px;margin:0 auto;padding:0 20px}
-a{color:#b45309}
-strong{color:#8a4b08}
-.pt{color:#e11d48;font-weight:800}
-/* トップバー */
-.topbar{display:flex;align-items:center;justify-content:space-between;padding:14px 0 0}
-.brand{display:flex;align-items:baseline;gap:8px;text-decoration:none;color:#5c3a1e;font-weight:900;
- text-transform:uppercase;letter-spacing:.06em;font-size:1.05rem}
-.brand small{font-size:.68rem;font-weight:700;letter-spacing:.28em;color:#9b7a4f;text-transform:none}
-.toplink{font-size:.85rem;font-weight:700;color:#5c3a1e;background:#fffbeb;border:1px solid #e0cfa5;
- padding:6px 14px;border-radius:999px;text-decoration:none;white-space:nowrap}
-.toplink:hover{background:#fde68a}
-/* ヒーロー */
-.hero{background:linear-gradient(140deg,#5c3a1e 0%,#3d2611 100%);color:#fffbeb;border-radius:22px;
- padding:38px 30px 30px;margin:20px 0 34px;box-shadow:0 25px 60px -15px rgba(44,38,32,.45)}
-.hero .kicker{display:inline-block;font-size:.75rem;font-weight:800;letter-spacing:.22em;color:#3d2611;
- background:#f0dcaa;padding:4px 12px;border-radius:999px;margin-bottom:16px}
-.hero h1{margin:0;font-size:1.72rem;line-height:1.5;font-weight:900;letter-spacing:.02em}
-.hero .h1sub{display:block;font-size:1rem;font-weight:700;color:#e7c98d;margin-top:10px;line-height:1.7}
-.hero .lead{color:#efe3c8;font-size:.92rem;margin:18px 0 0;line-height:2}
-.hero figure{max-width:330px;margin:26px auto 0}
-.hero .boardfr{box-shadow:0 14px 34px -10px rgba(0,0,0,.55)}
-.hero figcaption{color:#c9b28a}
-/* 目次 */
-.toc{background:#fffdf7;border:1px solid #ead9b0;border-radius:16px;padding:20px 26px;margin:0 0 10px}
-.toc .toc-t{font-weight:900;font-size:.95rem;color:#5c3a1e;margin-bottom:8px}
-.toc ol{margin:0;padding-left:1.5em;font-size:.92rem}
-.toc li{margin:3px 0}
-.toc a{text-decoration:none}
-.toc a:hover{text-decoration:underline}
-/* 見出し */
-h2{font-size:1.4rem;font-weight:900;line-height:1.55;margin:3.2em 0 1em;color:#3d2611;
- border-bottom:1px solid #e3d3ab;padding-bottom:.45em}
-h3{font-size:1.08rem;font-weight:900;margin:2.2em 0 .8em;color:#4a2f14;
- border-bottom:2px solid #ead9b0;padding-bottom:.4em}
-/* 図 */
-.boardwrap{margin:1.8em auto;text-align:center;max-width:430px}
-.boardfr{background:#5c3a1e;padding:7px;border-radius:12px;display:inline-block;
- box-shadow:0 12px 30px -10px rgba(44,38,32,.45)}
-.boardfr.sm{padding:5px;border-radius:10px}
-.boardin{background:#3d2611;padding:9px;border-radius:7px;width:100%}
-.boardfr.sm .boardin{padding:7px;min-width:250px}
-.boardwrap figcaption,.stripwrap figcaption{font-size:.82rem;color:#6f5c42;margin-top:12px;line-height:1.8;text-align:center}
-.stripwrap{margin:1.6em auto;text-align:center;max-width:400px}
-.legend{font-size:.8rem;color:#8a7455;text-align:center;margin:-4px 0 18px}
-/* カード・注記 */
-.cards3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:1.5em 0}
-.cards3 .card{background:#fffdf7;border:1px solid #e7d9b8;border-radius:14px;padding:16px 14px;text-align:center}
-.cards3 .card .t{font-weight:900;color:#b45309;font-size:1.02rem;margin-bottom:6px}
-.cards3 .card .d{font-size:.8rem;color:#5c4a33;line-height:1.7}
-.callout{background:#fff8e6;border:1px solid #ecd9a8;padding:14px 18px;border-radius:12px;margin:1.5em 0;font-size:.93rem}
-.callout.warn{background:#fff1f2;border-color:#f3ccd4}
-.callout.ok{background:#f0fdf4;border-color:#cbe7d2}
-.callout .ct{font-weight:900;display:block;margin-bottom:4px}
-.note{font-size:.82rem;color:#7a6a55;background:#f7f1e3;border-radius:10px;padding:10px 14px;margin:1.4em 0}
-/* 表 */
-.tblwrap{overflow-x:auto;margin:1.5em 0}
-table{width:100%;border-collapse:collapse;font-size:.9rem;background:#fffdf7;min-width:480px}
-th,td{border:1px solid #e0cfa5;padding:10px 13px;text-align:left;vertical-align:top;line-height:1.75}
-thead th{background:#f0dcaa;font-weight:900;color:#4a2f14}
-td .ok{color:#15803d;font-weight:800}
-td .ng{color:#e11d48;font-weight:800}
-/* kbd */
-.kbd{display:inline-block;background:#fffdf7;border:1px solid #d8c9a8;border-bottom-width:2.5px;border-radius:6px;
- padding:0 8px;font-size:.86em;font-weight:800;color:#5c3a1e;white-space:nowrap}
-/* 手順 */
-.steps{counter-reset:step;list-style:none;padding:0;margin:1.4em 0}
-.steps li{counter-increment:step;position:relative;padding:0 0 18px 52px;margin:0}
-.steps li::before{content:counter(step);position:absolute;left:0;top:0;width:34px;height:34px;border-radius:50%;
- background:linear-gradient(140deg,#dfa85a,#c98f3f);color:#fffbeb;font-weight:900;display:flex;align-items:center;
- justify-content:center;font-size:.95rem;box-shadow:0 4px 10px -3px rgba(92,58,30,.5)}
-.steps li:not(:last-child)::after{content:"";position:absolute;left:16.5px;top:38px;bottom:2px;width:1.5px;background:#e0cfa5}
-/* クイズ */
-.quiz{background:#fff;border:1px solid #e7d9b8;border-radius:18px;padding:22px 22px 16px;margin:26px 0;
- box-shadow:0 8px 22px -10px rgba(44,38,32,.18)}
-.quiz h3{margin:0 0 6px;border:none;padding:0;font-size:1.02rem}
-.quiz .qtext{font-size:.92rem;color:#5c4a33;margin:0 0 4px}
-.quiz figure{margin:14px auto}
-details.qa{background:#fffdf7;border:1px solid #ead9b0;border-radius:12px;margin:12px 0 6px;overflow:hidden}
-details.qa summary{cursor:pointer;padding:12px 18px;font-weight:800;font-size:.92rem;list-style:none;
- display:flex;justify-content:space-between;align-items:center;gap:10px;color:#5c3a1e;user-select:none}
-details.qa summary::-webkit-details-marker{display:none}
-details.qa summary::after{content:"+";font-size:1.2rem;color:#b45309;font-weight:900;line-height:1}
-details.qa[open] summary::after{content:"−"}
-details.qa[open] summary{background:#faf3df;border-bottom:1px solid #ead9b0}
-.answer{padding:14px 18px 16px;font-size:.92rem}
-.answer .verdict{display:inline-block;font-weight:900;border-radius:999px;padding:3px 14px;margin-bottom:10px;font-size:.9rem}
-.verdict.ng{background:#ffe4e6;color:#be123c}
-.verdict.ok{background:#dcfce7;color:#15803d}
-/* CTA */
-.cta{background:linear-gradient(140deg,#5c3a1e 0%,#3d2611 100%);color:#fffbeb;border-radius:22px;
- padding:36px 28px;text-align:center;margin:44px 0;box-shadow:0 25px 60px -15px rgba(44,38,32,.45)}
-.cta .t{font-size:1.22rem;font-weight:900;margin:0 0 8px}
-.cta .d{color:#e2cfa6;font-size:.9rem;margin:0 0 22px;line-height:1.9}
-.cta .btn{display:inline-block;background:#fffbeb;color:#5c3a1e;font-weight:900;font-size:1.02rem;
- padding:14px 38px;border-radius:999px;text-decoration:none;box-shadow:0 10px 24px -8px rgba(0,0,0,.55)}
-.cta .btn:hover{background:#fde68a}
-.cta .sub{color:#c9b28a;font-size:.78rem;margin-top:14px}
-.inline-cta{display:block;text-align:center;margin:26px 0}
-.inline-cta .btn{display:inline-block;background:#5c3a1e;color:#fffbeb;font-weight:800;font-size:.92rem;
- padding:10px 26px;border-radius:999px;text-decoration:none;box-shadow:0 8px 18px -8px rgba(61,38,17,.6)}
-.inline-cta .btn:hover{background:#7c5a2e}
-/* FAQ */
-.faq details.qa{background:#fff}
-/* フッター */
-footer{border-top:1px solid #e0cfa5;margin-top:60px;padding:28px 0 44px;text-align:center;
- font-size:.8rem;color:#8a7455;line-height:2}
-footer a{color:#8a5a1e}
-@media (max-width:640px){
- .hero{padding:28px 20px 22px;border-radius:18px}
- .hero h1{font-size:1.35rem}
- .hero .h1sub{font-size:.9rem}
- h2{font-size:1.2rem}
- .cards3{grid-template-columns:1fr}
- .wrap{padding:0 16px}
- .quiz{padding:16px 14px 10px}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--color-page);color:var(--color-ink);font-family:var(--font-sans);
+ line-height:1.9;line-break:strict}
+a{color:inherit;text-underline-offset:.25em;text-decoration-color:var(--color-control)}
+:focus-visible{outline:3px solid var(--color-ink);outline-offset:2px}
+@media (hover:hover){
+ a:hover{text-decoration-color:currentColor;text-decoration-thickness:2px}
+}
+@media (prefers-reduced-motion:reduce){
+ html{scroll-behavior:auto}
 }
 
 /* ==================================================
-   共通トップバー(右側アクション群)
+   画面の構成
    ================================================== */
-.topbar-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.wrap{max-width:46rem;margin:0 auto;padding:0 1rem}
+/* 目次や図が、長い表などに押し広げられないようにする */
+.guide,.guide>*{min-width:0}
+
+@media (min-width:64rem){
+ .wrap{max-width:62rem}
+ /* 目次を左に置き、読んでいる間も見えるようにする */
+ .guide{display:grid;grid-template-columns:14rem minmax(0,1fr);column-gap:3.5rem;align-items:start}
+ .guide>.intro{grid-column:1 / -1}
+ .guide>.toc{position:sticky;top:1.5rem;max-height:calc(100dvh - 3rem);overflow-y:auto}
+}
+
+/* トップバー */
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:1rem;min-height:4rem}
+.brand{font-size:1.0625rem;font-weight:700;letter-spacing:.06em;text-decoration:none;white-space:nowrap}
+.topbar-actions{display:flex;align-items:center;gap:1rem;font-size:.875rem;white-space:nowrap}
+.topbar-actions>a:not(.button){display:flex;align-items:center;min-height:2.75rem}
+
+/* 操作 */
+.button{display:inline-flex;align-items:center;justify-content:center;min-height:2.75rem;padding:.25rem 1rem;
+ border:1px solid var(--color-control);border-radius:6px;background:var(--color-surface);
+ font-size:.9375rem;line-height:1.5;text-decoration:none}
+.button-primary{border-color:var(--color-ink);background:var(--color-ink);color:var(--color-page);font-weight:700}
+@media (hover:hover){
+ .button:hover{border-color:var(--color-ink)}
+}
 
 /* ==================================================
-   ハブページのカードグリッド
+   導入と目次
    ================================================== */
-.hub-h2{font-size:1.02rem;font-weight:900;color:#4a2f14;margin:30px 0 4px;padding-left:2px}
-.hubgrid{display:grid;grid-template-columns:1fr;gap:14px;margin:26px 0}
-@media (min-width:640px){.hubgrid{grid-template-columns:1fr 1fr}}
-.hubcard{display:flex;flex-direction:column;background:#fffdf7;border:1px solid #e7d9b8;border-radius:16px;
- padding:18px;text-decoration:none;color:#2c2620;transition:transform .15s ease,box-shadow .15s ease}
-.hubcard:hover{transform:translateY(-2px);box-shadow:0 10px 24px -12px rgba(44,38,32,.35)}
-.hubcard .cat{align-self:flex-start;font-size:.68rem;font-weight:800;color:#5c3a1e;background:rgba(92,58,30,.08);
- border-radius:999px;padding:3px 10px;margin-bottom:10px}
-.hubcard .t{font-weight:900;font-size:1rem;color:#5c3a1e;line-height:1.6}
-.hubcard .d{margin-top:8px;font-size:.83rem;color:#5c4a33;line-height:1.8;flex:1}
-.hubcard .go{display:block;margin-top:12px;font-size:.78rem;font-weight:800;color:#b45309}
+.intro{padding:1.5rem 0 2.5rem}
+.intro h1{margin:0;font-size:1.75rem;font-weight:700;line-height:1.4;letter-spacing:.02em}
+.intro .h1sub{display:block;margin-top:.75rem;color:var(--color-ink-sub);font-size:1rem;font-weight:400;
+ line-height:1.7;letter-spacing:0}
+.intro .lead{margin:1.25rem 0 0}
+.intro .boardwrap{margin-bottom:0}
+
+@media (min-width:48rem){
+ .intro{padding:2.5rem 0 3.5rem}
+ .intro h1{font-size:2.25rem}
+ .intro:has(.boardwrap){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,22rem);
+  grid-template-rows:auto 1fr;column-gap:3rem}
+ .intro:has(.boardwrap) h1,.intro:has(.boardwrap) .lead{grid-column:1}
+ .intro .boardwrap{grid-column:2;grid-row:1 / -1;margin:.5rem 0 0}
+}
+
+.toc{padding:1rem 0;border-block:1px solid var(--color-rule);font-size:.9375rem;line-height:1.6}
+.toc-title{margin:0 0 .25rem;font-weight:700}
+.toc ol{margin:0;padding:0;list-style:none;counter-reset:toc}
+.toc li{counter-increment:toc}
+.toc a{display:grid;grid-template-columns:1.75rem 1fr;padding:.375rem 0;text-decoration:none}
+.toc a::before{content:counter(toc);color:var(--color-ink-sub);font-variant-numeric:tabular-nums}
+@media (hover:hover){
+ .toc a:hover{text-decoration:underline}
+}
+@media (min-width:64rem){
+ .toc{font-size:.8125rem}
+ .toc a{grid-template-columns:1.5rem 1fr;padding:.25rem 0}
+}
 
 /* ==================================================
-   ガイドフッターのクロスリンク
+   本文
    ================================================== */
-.footer-links{margin-top:6px}
-.footer-links a{color:#8a5a1e;text-decoration:none;border-bottom:1px dotted #c9a86a}
-.footer-links a:hover{color:#5c3a1e}
+article p{margin:1.25em 0}
+article ul{margin:1.25em 0;padding-left:1.25em}
+article ul li{margin:.5em 0}
+article ul li::marker{color:var(--color-control)}
+h2{margin:4rem 0 1.25rem;padding-top:1.25rem;border-top:1px solid var(--color-rule);
+ font-size:1.5rem;font-weight:700;line-height:1.5;scroll-margin-top:.5rem}
+h3{margin:2.5rem 0 1rem;font-size:1.125rem;font-weight:700;line-height:1.6}
+@media (max-width:40rem){
+ h2{font-size:1.25rem}
+ h3{font-size:1.0625rem}
+}
+article>h2:first-child{margin-top:2.5rem;border-top:0;padding-top:0}
+@media (min-width:64rem){
+ article>h2:first-child{margin-top:0}
+}
+
+/* 注記 */
+.callout{margin:1.75rem 0;padding:1rem 1.25rem;border-radius:6px;background:var(--color-surface);
+ font-size:.9375rem;line-height:1.8}
+.callout .ct{display:block;margin-bottom:.25rem;font-weight:700}
+.note{margin:1.75rem 0;color:var(--color-ink-sub);font-size:.8125rem;line-height:1.8}
+
+/* 用語の一覧 */
+.cards3{margin:1.75rem 0;border-top:1px solid var(--color-rule)}
+.cards3 .card{display:grid;grid-template-columns:5rem 1fr;align-items:baseline;padding:.75rem 0;
+ border-bottom:1px solid var(--color-rule)}
+.cards3 .t{font-size:1.125rem;font-weight:700}
+.cards3 br{display:none}
+
+/* 表 */
+.tblwrap{margin:1.75rem 0;overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:.875rem;line-height:1.7}
+/* 4 列以上は、狭い画面では横に送って読む */
+table:has(th:nth-child(4)){min-width:30rem}
+th,td{padding:.625rem .75rem;border-bottom:1px solid var(--color-rule);text-align:left;vertical-align:top}
+thead th{border-bottom-color:var(--color-control);font-weight:700}
+th:first-child,td:first-child{padding-left:0}
+td .ok{font-weight:700}
+td .ng{color:var(--color-refuse);font-weight:700}
+
+/* 手順。番号は棋譜にならい、石に数字を入れて示す */
+.steps{margin:1.75rem 0;padding:0;list-style:none;counter-reset:step}
+.steps li{position:relative;margin:0 0 1rem;padding-left:2.75rem;counter-increment:step}
+.steps li::before{content:counter(step);position:absolute;left:0;top:.0625rem;display:grid;place-items:center;
+ width:1.75rem;height:1.75rem;border-radius:50%;
+ background:radial-gradient(circle at 34% 28%,var(--color-stone-black-lit),
+  color-mix(in srgb,var(--color-stone-black-lit) 50%,var(--color-stone-black)) 38%,var(--color-stone-black) 78%)
+  var(--color-stone-black);
+ color:var(--color-stone-white);font-size:.875rem;font-weight:700;line-height:1}
+.dark .steps li::before{box-shadow:0 0 0 1px var(--color-control)}
+
+/* ==================================================
+   図
+   ================================================== */
+.boardwrap{max-width:22rem;margin:2rem auto}
+.stripwrap{max-width:18rem;margin:1.75rem auto}
+figcaption{margin-top:1.125rem;color:var(--color-ink-sub);font-size:.8125rem;line-height:1.7}
+.legend{max-width:22rem;margin:-1.5rem auto 2rem!important;color:var(--color-ink-sub);font-size:.8125rem;line-height:1.7}
+
+/* 本体の盤と同じ板。木目は図の大きさによらず同じ細かさにする */
+.boardfr{overflow:hidden;border-radius:2px;
+ background:var(--color-wood) var(--wood-grain) center / 44rem 44rem;
+ box-shadow:inset 0 1px 0 rgb(255 255 255 / .3),0 .25rem 0 var(--color-wood-side),
+  0 .375rem .375rem rgb(0 0 0 / .22),0 .625rem 1.125rem rgb(0 0 0 / .15)}
+/* 1 行の図はマスの大きさをそろえ、マスの数だけ長くする */
+.stripwrap .boardfr{width:fit-content;max-width:100%}
+.diagram{display:block;width:100%;max-width:100%;height:auto}
+.diagram .lines{fill:none;stroke:var(--color-wood-line);stroke-width:1}
+.diagram .frame{stroke-width:2}
+.diagram .hoshi{fill:var(--color-wood-line)}
+.diagram .stones{filter:drop-shadow(.8px 1.4px 1.1px rgb(40 22 0 / .45))}
+.diagram .stone-white{stroke:var(--color-stone-white-edge);stroke-width:.8}
+.diagram .black-lit{stop-color:var(--color-stone-black-lit)}
+.diagram .black-mid{stop-color:color-mix(in srgb,var(--color-stone-black-lit) 50%,var(--color-stone-black))}
+.diagram .black-deep{stop-color:var(--color-stone-black)}
+.diagram .white-lit{stop-color:#fff}
+.diagram .white-mid{stop-color:var(--color-stone-white)}
+.diagram .white-deep{stop-color:var(--color-stone-white-shade)}
+/* 着手候補の◎。罫線に紛れないよう、下に盤の色を敷く */
+.diagram .candidate{fill:var(--color-wood);stroke:var(--color-stone-black);stroke-width:2}
+.diagram .stone-ring{fill:none;stroke:var(--color-stone-white);stroke-width:2}
+.diagram .forbidden{fill:none;stroke:var(--color-forbidden)}
+
+/* ==================================================
+   練習問題・よくある質問
+   ================================================== */
+.quiz{margin:3rem 0}
+.quiz h3{margin:0 0 .25rem}
+.quiz .qtext{margin:0}
+.quiz .boardwrap{margin:1.5rem auto}
+.qa{border-block:1px solid var(--color-rule)}
+.qa+.qa{border-top:0}
+.qa summary{display:flex;align-items:center;justify-content:space-between;gap:1rem;min-height:3rem;padding:.625rem 0;
+ font-size:.9375rem;font-weight:700;line-height:1.6;list-style:none;cursor:pointer}
+.qa summary::-webkit-details-marker{display:none}
+/* 開くことを示す山形 */
+.qa summary::after{content:"";flex:none;width:.5rem;height:.5rem;margin-right:.25rem;border:solid currentColor;
+ border-width:0 1.5px 1.5px 0;transform:translateY(-25%) rotate(45deg)}
+.qa[open] summary::after{transform:translateY(25%) rotate(225deg)}
+.answer{padding-bottom:1.25rem;font-size:.9375rem}
+.answer p{margin:0}
+.verdict{display:block;margin-bottom:.375rem;font-size:1.0625rem;font-weight:700}
+.verdict.ng{color:var(--color-refuse)}
+
+/* ==================================================
+   対局への案内
+   ================================================== */
+.cta{margin:3.5rem 0;padding:1.5rem 1.25rem;border-radius:6px;background:var(--color-surface)}
+.cta p{margin:0}
+.cta .t{font-size:1.125rem;font-weight:700;line-height:1.6}
+.cta .d{margin:.25rem 0 1rem;font-size:.9375rem;line-height:1.8}
+.cta .d br{display:none}
+.cta .sub{margin-top:.75rem;color:var(--color-ink-sub);font-size:.8125rem;line-height:1.6}
+@media (min-width:40rem){
+ .cta{padding:1.75rem 2rem}
+}
+
+/* ==================================================
+   ガイド一覧
+   ================================================== */
+.hublist h2{margin:0;font-size:1.0625rem}
+.hublist section{margin-bottom:2.5rem}
+.hubcard{display:grid;grid-template-columns:minmax(0,1fr);gap:1.25rem;padding:1.25rem 0 1.5rem;text-decoration:none}
+.hubcard .boardfr{max-width:13rem;margin-bottom:.5rem}
+.hubcard .t{display:block;font-size:1.25rem;font-weight:700;line-height:1.5;text-decoration:underline;
+ text-decoration-color:var(--color-control);text-underline-offset:.25em}
+.hubcard .d{display:block;margin-top:.5rem;font-size:.9375rem}
+@media (min-width:40rem){
+ .hubcard:has(.boardfr){grid-template-columns:13rem minmax(0,1fr);column-gap:2rem}
+}
+@media (hover:hover){
+ .hubcard:hover .t{text-decoration-color:currentColor;text-decoration-thickness:2px}
+}
+
+/* フッター */
+footer{margin-top:4rem;padding:1.25rem 0 2.5rem;border-top:1px solid var(--color-rule);
+ color:var(--color-ink-sub);font-size:.8125rem;line-height:1.8}
+footer p{margin:0}
+footer a{color:var(--color-ink)}
+.footer-links{margin-top:.75rem}
+.footer-links a{display:inline-flex;align-items:center;min-height:2.25rem}

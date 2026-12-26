@@ -18,9 +18,7 @@ export const Figure = ({
   children: ReactNode;
 }): ReactElement => (
   <figure className={strip ? 'stripwrap' : 'boardwrap'}>
-    <div className={strip ? 'boardfr sm' : 'boardfr'}>
-      <div className="boardin">{children}</div>
-    </div>
+    <div className="boardfr">{children}</div>
     <figcaption>{caption}</figcaption>
   </figure>
 );
@@ -29,16 +27,8 @@ export const Legend = ({ children }: { children: ReactNode }): ReactElement => (
   <p className="legend">{children}</p>
 );
 
-export const Callout = ({
-  tone = 'info',
-  title,
-  children,
-}: {
-  tone?: 'info' | 'warn' | 'ok';
-  title: string;
-  children: ReactNode;
-}): ReactElement => (
-  <div className={`callout${tone === 'info' ? '' : ` ${tone}`}`}>
+export const Callout = ({ title, children }: { title: string; children: ReactNode }): ReactElement => (
+  <div className="callout">
     <span className="ct">{title}</span>
     {children}
   </div>
@@ -104,7 +94,7 @@ export const Cta = ({
   <div className="cta">
     <p className="t">{title}</p>
     <p className="d">{desc}</p>
-    <a className="btn" href={href}>
+    <a className="button button-primary" href={href}>
       {label}
     </a>
     {sub ? <div className="sub">{sub}</div> : null}
@@ -112,9 +102,9 @@ export const Cta = ({
 );
 
 export const InlineCta = ({ href, label }: { href: string; label: string }): ReactElement => (
-  <div className="inline-cta">
-    <a className="btn" href={href}>
+  <p>
+    <a className="button" href={href}>
       {label}
     </a>
-  </div>
+  </p>
 );
