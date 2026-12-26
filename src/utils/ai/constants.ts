@@ -132,26 +132,29 @@ export const EVAL_CONFIG = {
  *
  * 値は、次の大小関係を保つ必要がある。
  *   実際の勝敗（AI_SCORES.WIN） > WINNING > OPEN_FOUR_NEXT > FOUR_THREE_NEXT > 通常の攻撃力
+ *
+ * 形の価値・複合の加算値・重み・FORCED_REPLY_PENALTY は、対局の勝敗を最もよく予測するように
+ * まとめて求めた値で、互いの比率に意味がある。
  */
 export const LEAF_EVAL_CONFIG = {
   /**
    * 1 方向の形ごとの価値。並びは evaluator.ts の PATTERN_INDEX と対応する。
    * 五・活四は個別に判定するため 0 とする。
    */
-  PATTERN_VALUES: [0, 0, 1200, 1000, 150, 100, 10, 1],
+  PATTERN_VALUES: [0, 0, 2000, 1420, 900, 550, 240, 0],
   /** 活四・四四ができるマスの加算値 */
-  OPEN_FOUR_BONUS: 3000,
+  OPEN_FOUR_BONUS: 670,
   /** 四三ができるマスの加算値 */
-  FOUR_THREE_BONUS: 2000,
-  /** 三三ができるマスの加算値（黒の禁じ手を除く） */
-  DOUBLE_THREE_BONUS: 1500,
+  FOUR_THREE_BONUS: 3200,
+  /** 三三ができるマスの加算値（黒の禁じ手を除く）。形の価値の合計で足りるため 0 とする */
+  DOUBLE_THREE_BONUS: 0,
   /** 価値が 2 番目・3 番目のマスに掛ける重み */
-  SECOND_WEIGHT: 0.4,
-  THIRD_WEIGHT: 0.2,
+  SECOND_WEIGHT: 1,
+  THIRD_WEIGHT: 1,
   /** 全マスの価値の合計に掛ける重み */
-  TOTAL_WEIGHT: 0.05,
+  TOTAL_WEIGHT: 0.31,
   /** 手番側の攻撃力に掛ける重み */
-  SIDE_TO_MOVE_WEIGHT: 1.2,
+  SIDE_TO_MOVE_WEIGHT: 1.16,
   /** 次の手で五が完成する、または相手の五を防げない局面 */
   WINNING: 900_000,
   /** 手番側が次に活四・四四を作れる局面の加算値 */
@@ -163,7 +166,7 @@ export const LEAF_EVAL_CONFIG = {
   /** 相手に複数の活三がある局面の減点 */
   MULTIPLE_THREAT_PENALTY: 40_000,
   /** 相手の四・活三を防ぐために手番を使う局面の減点 */
-  FORCED_REPLY_PENALTY: 2500,
+  FORCED_REPLY_PENALTY: 5500,
 } as const;
 
 // ============================================================
