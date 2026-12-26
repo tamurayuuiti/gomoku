@@ -1,7 +1,7 @@
 // src/components/Board.tsx
 // 盤面。罫線・星・座標・勝った石の印を描き、キーボードでの移動と着手を受け持つ。
 
-import { useCallback, useMemo, useState } from 'react';
+import { Fragment, useCallback, useMemo, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, Ref } from 'react';
 import type { BoardState, Player, Position } from '@/types/game';
 import { BOARD_SIZE } from '@/utils/gameLogic';
@@ -31,12 +31,8 @@ const STAR_POINTS = [
   [11, 11],
 ];
 
-const GRID_PATH = Array.from(
-  { length: BOARD_SIZE - 2 },
-  (_, i) => `M.5 ${i + 1.5}H${LAST + 0.5}M${i + 1.5} .5V${LAST + 0.5}`
-).join('');
-
-const FRAME_PATH = `M.5 .5H${LAST + 0.5}V${LAST + 0.5}H.5Z`;
+/** 外枠を除いた罫線の番号 */
+const INNER_LINES = Array.from({ length: BOARD_SIZE - 2 }, (_, i) => i + 1);
 
 const Board = ({
   ref,
@@ -119,13 +115,19 @@ const Board = ({
         className="board-grid"
         onKeyDown={handleKeyDown}
       >
+        <div className="board-lines" aria-hidden="true">
+          {INNER_LINES.map((line) => (
+            <Fragment key={line}>
+              <span className="line-row" style={{ '--line': line } as CSSProperties} />
+              <span className="line-column" style={{ '--line': line } as CSSProperties} />
+            </Fragment>
+          ))}
+        </div>
         <svg
-          className="board-lines"
+          className="star-points"
           viewBox={`0 0 ${BOARD_SIZE} ${BOARD_SIZE}`}
           aria-hidden="true"
         >
-          <path d={GRID_PATH} vectorEffect="non-scaling-stroke" />
-          <path className="board-frame" d={FRAME_PATH} vectorEffect="non-scaling-stroke" />
           {STAR_POINTS.map(([row, col]) => (
             <circle key={`${row}-${col}`} cx={col + 0.5} cy={row + 0.5} r=".1" />
           ))}
