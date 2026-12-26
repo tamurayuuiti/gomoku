@@ -8,14 +8,14 @@ import { appHref, guideHref } from '../layout';
 export const TopBar = (): ReactElement => (
   <div className="topbar">
     <a className="brand" href={appHref()}>
-      Gomoku<small>五目並べ</small>
+      五目並べ
     </a>
     <nav className="topbar-actions" aria-label="サイトナビゲーション">
-      <a className="toplink" href={guideHref('index.html')}>
+      <a href={guideHref('index.html')}>
         ガイド一覧
       </a>
-      <a className="toplink" href={appHref()}>
-        ▶ すぐ遊ぶ(無料)
+      <a className="button button-primary" href={appHref()}>
+        対局する
       </a>
     </nav>
   </div>

@@ -1,0 +1,52 @@
+/* 本体（src/index.css）とガイド（guide-src/guide.css）が共有する色・書体・木目 */
+
+/* 配色の方針: 色を持つのは盤だけとし、まわりは無彩色に近づける。
+   朱は「打てない」ことを示すときだけに使う。
+   陰影の方針: 実物のある盤と石だけに付け、光は左上の 1 方向にそろえる。 */
+:root {
+  --color-page: #dde1df;
+  --color-surface: #f5f7f6;
+  --color-ink: #181b1a;
+  --color-ink-sub: #4a514e;
+  --color-rule: #b7bebb;
+  --color-control: #747c78;
+  --color-refuse: #a01a0f;
+
+  --color-wood: #dcb16c;
+  --color-wood-side: #a87a3d;
+  --color-wood-line: #47310f;
+  --color-forbidden: #8f1408;
+  --color-stone-black: #141615;
+  --color-stone-black-lit: #484c4a;
+  --color-stone-white: #fbfaf6;
+  --color-stone-white-shade: #d5d1c4;
+  --color-stone-white-edge: #5f5239;
+
+  --font-sans: "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif;
+
+  /* 柾目の木目。縦に長いノイズを細い筋に見立てる。縦の罫線と競わない薄さにとどめる */
+  --wood-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='900' height='900'%3E%3Cfilter id='g' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.13 .0009' numOctaves='3' seed='4'/%3E%3CfeColorMatrix values='0 0 0 0 .36 0 0 0 0 .2 0 0 0 0 .04 .5 0 0 0 -.19'/%3E%3C/filter%3E%3Crect width='900' height='900' filter='url(%23g)'/%3E%3C/svg%3E");
+}
+
+.dark {
+  --color-page: #1e2120;
+  --color-surface: #2e3331;
+  --color-ink: #e9ecea;
+  --color-ink-sub: #a9b1ae;
+  --color-rule: #434a47;
+  --color-control: #868e8a;
+  --color-refuse: #ff9a8a;
+
+  /* 盤と石は実物と同じ関係を保ち、暗い部屋に置いたように明るさだけを落とす */
+  --color-wood: #b38c51;
+  --color-wood-side: #6f4f25;
+  --color-wood-line: #2b1d09;
+  --color-forbidden: #6f0d04;
+  --color-stone-black: #0e100f;
+  --color-stone-black-lit: #454947;
+  --color-stone-white: #efeee8;
+  --color-stone-white-shade: #bdb9ac;
+  --color-stone-white-edge: #453b28;
+
+  color-scheme: dark;
+}

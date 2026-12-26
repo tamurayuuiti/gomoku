@@ -5,8 +5,10 @@
 //   - 将来コンテンツが増えた際の「自然な着地先」として機能する(テンプレート規約 = guide-src/README.md)
 //
 // 注意:
-//   - カード内容は登録簿が単一ソース。このファイルはレイアウトのみを持つ。
+//   - カード内容は登録簿が単一ソース。このファイルはレイアウトと、添える図だけを持つ。
 
+import { BoardDiagram } from '../components/BoardDiagram';
+import type { BoardDiagramProps } from '../components/BoardDiagram';
 import { Cta } from '../components/blocks';
 import { GuideFooter } from '../components/GuideFooter';
 import { TopBar } from '../components/TopBar';
@@ -20,6 +22,22 @@ const TITLE = '五目並べガイド一覧|ルールと勝ち方の図解まと�
 const DESCRIPTION =
   '五目並べ(連珠)の図解ガイドを一覧で。ルール(禁じ手:三三・四四・長連)と勝ち方(四三・追い勝ち・練習ラダー)を、' +
   'すべて無料で読め、ブラウザ五目並べの実盤で確かめられます。';
+
+/** 一覧に添える図(登録簿の id ごと)。ないガイドは文字だけで並ぶ */
+const THUMBNAILS: Record<string, BoardDiagramProps | undefined> = {
+  // 横と縦の三が交わる三三
+  kinjite: {
+    size: 7,
+    stones: { '3,1': 'B', '3,2': 'B', '1,3': 'B', '2,3': 'B', '1,0': 'W', '5,5': 'W', '5,2': 'W' },
+    forbidden: [[3, 3]],
+  },
+  // 横の四と斜めの三が交わる四三
+  kachikata: {
+    size: 7,
+    stones: { '3,1': 'B', '3,2': 'B', '3,3': 'B', '1,2': 'B', '2,3': 'B', '3,0': 'W', '1,5': 'W', '5,2': 'W' },
+    star: [3, 4],
+  },
+};
 
 const jsonLd = (): unknown[] => [
   {
@@ -55,8 +73,7 @@ export const hubPage = (): GuidePage => ({
     <div className="wrap">
       <TopBar />
 
-      <div className="hero">
-        <span className="kicker">ガイドハブ</span>
+      <header className="intro">
         <h1>
           五目並べ、
           <br />
@@ -68,27 +85,32 @@ export const hubPage = (): GuidePage => ({
           ルール(連珠の禁じ手)と勝ち方(四三・追い勝ち)の図解ガイドを公開中。
           すべてのガイドは、<b>読んだそのままを実盤で検証できる</b>のが特徴です。
         </p>
-      </div>
+      </header>
 
-      {(Object.keys(CATEGORY_LABEL) as ContentCategory[]).map((cat) => {
-        const list = sortedContent().filter((e) => e.category === cat);
-        if (list.length === 0) return null;
-        return (
-          <section key={cat} aria-label={`${CATEGORY_LABEL[cat]}のガイド`}>
-            <h2 className="hub-h2">{CATEGORY_LABEL[cat]}</h2>
-            <div className="hubgrid">
+      <main className="hublist">
+        {(Object.keys(CATEGORY_LABEL) as ContentCategory[]).map((cat) => {
+          const list = sortedContent().filter((e) => e.category === cat);
+          if (list.length === 0) return null;
+          return (
+            <section key={cat} aria-label={`${CATEGORY_LABEL[cat]}のガイド`}>
+              <h2>{CATEGORY_LABEL[cat]}</h2>
               {list.map((e) => (
                 <a key={e.id} className="hubcard" href={e.path}>
-                  <span className="cat">{CATEGORY_LABEL[e.category]}</span>
-                  <span className="t">{e.title}</span>
-                  <span className="d">{e.description}</span>
-                  <span className="go">読む →</span>
+                  {THUMBNAILS[e.id] && (
+                    <div className="boardfr">
+                      <BoardDiagram {...THUMBNAILS[e.id]} />
+                    </div>
+                  )}
+                  <span>
+                    <span className="t">{e.title}</span>
+                    <span className="d">{e.description}</span>
+                  </span>
                 </a>
               ))}
-            </div>
-          </section>
-        );
-      })}
+            </section>
+          );
+        })}
+      </main>
 
       <Cta
         title="読んだら、そのまま実盤で。"
